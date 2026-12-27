@@ -18,3 +18,7 @@ When updating or removing a plugin:
 - When removing a plugin, delete its entry from `plugins.yaml` and run `./install-plugins.sh` to keep `.bb/plugins.json` aligned.
 
 A plugin change is complete only when `plugins.yaml` and `.bb/plugins.json` match the repository's plugins, tests and `bb plugin build` pass, and `./install-plugins.sh` succeeds.
+
+## Deploying
+
+To release a plugin or update its BB marketplace listing, follow [docs/deploying.md](docs/deploying.md). Pushing a release tag publishes publicly, so get the user's approval first.
