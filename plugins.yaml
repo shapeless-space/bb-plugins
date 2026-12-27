@@ -1,0 +1,8 @@
+# Authoritative list of BB plugins in this repository.
+# Run `./install-plugins.sh` to sync `.bb/plugins.json`, install new plugins,
+# and rebuild/reload existing ones in BB.
+plugins:
+  - name: move-thread
+    path: ./move-thread
+  - name: next-message
+    path: ./next-message
