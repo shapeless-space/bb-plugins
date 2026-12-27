@@ -1,0 +1,22 @@
+When an agent finishes, a small bar with a suggested reply appears just above the composer. Send it, switch to another one, or start typing and it goes away. The composer does not move.
+
+## What you get
+
+- Three suggestions per turn by default, based on the latest messages in the thread.
+- **Desktop:** `Tab` or a click sends the suggestion. `Shift+Tab` puts it in the composer so you can edit it first. `Alt+]` and `Alt+[` switch suggestions, and `Esc` dismisses them.
+- **Phone:** tap to send, or use the arrows to switch.
+- **Suggest next message** in the composer's `+` menu, for when you want suggestions on demand.
+- `bb next-message` commands and a bundled agent skill.
+
+`Tab` sends straight away by default. To make it fill the composer instead, change **Tap / Tab behavior** in the plugin's settings. You can rebind the switch, accept and dismiss shortcuts in **Settings → Keyboard**.
+
+## How it works
+
+After each turn, the plugin starts a short hidden thread that reads the recent messages (8 by default) and writes the suggestions. It works in an empty folder outside your project, is told not to use tools, and is deleted when it finishes.
+
+## Cost and requirements
+
+- You need at least one provider already set up in BB, such as Codex or Claude Code. No extra API key is needed.
+- Every finished turn in a visible thread makes one extra model request. It counts toward your provider's usage limits or bill, and sends the recent messages to that provider.
+- By default the plugin picks a small Codex Luna or Claude Haiku model. **Match current thread** uses the thread's own model, which can cost more.
+- To stop automatic requests, turn off **Auto-suggest after turns**.
