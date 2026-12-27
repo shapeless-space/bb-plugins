@@ -2,11 +2,19 @@
   "name": "bb-plugin-move-thread",
   "version": "0.1.0",
   "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shapeless-space/bb-plugins.git",
+    "directory": "move-thread"
+  },
   "keywords": [
     "bb-plugin",
-    "move-thread",
     "projects",
-    "threads"
+    "threads",
+    "organize",
+    "archive",
+    "migration"
   ],
   "engines": {
     "bb": ">=0.52",
@@ -14,7 +22,7 @@
   },
   "bb": {
     "name": "Move thread",
-    "description": "Move conversations between BB projects safely with multi-stage archive and live post-import verification.",
+    "description": "Move a conversation to another project with its history and attachments, and keep the original until the copy is verified.",
     "branding": {
       "icon": "Folder"
     },
@@ -25,7 +33,10 @@
     ]
   },
   "bbMarketplace": {
-    "category": "thread-content"
+    "category": "thread-management",
+    "screenshots": [
+      "./screenshots/dry-run.webp"
+    ]
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

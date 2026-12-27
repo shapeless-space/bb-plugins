@@ -2,12 +2,19 @@
   "name": "bb-plugin-next-message",
   "version": "0.1.0",
   "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shapeless-space/bb-plugins.git",
+    "directory": "next-message"
+  },
   "keywords": [
     "bb-plugin",
-    "next-message",
     "suggestions",
     "composer",
-    "quick-reply"
+    "quick-reply",
+    "follow-up",
+    "autocomplete"
   ],
   "engines": {
     "bb": ">=0.52",
@@ -15,7 +22,7 @@
   },
   "bb": {
     "name": "Next Message",
-    "description": "Generate lightweight, context-aware next-message suggestions above the composer so you can tap or click to send.",
+    "description": "Get 3 suggested replies above the composer after each turn, then send one with Tab or a tap.",
     "branding": {
       "icon": "Sparkles"
     },
@@ -26,7 +33,11 @@
     ]
   },
   "bbMarketplace": {
-    "category": "thread-content"
+    "category": "thread-content",
+    "screenshots": [
+      "./screenshots/suggestion.jpg",
+      "./screenshots/settings.webp"
+    ]
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

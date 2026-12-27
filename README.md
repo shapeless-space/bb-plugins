@@ -24,3 +24,7 @@ Options:
 - `./install-plugins.sh move-thread next-message` — install or update specific plugins only
 
 The script reads [`plugins.yaml`](./plugins.yaml), keeps [`.bb/plugins.json`](./.bb/plugins.json) in sync, installs any unlisted plugins into BB, and rebuilds + reloads already-installed ones.
+
+## License
+
+[MIT](./LICENSE)
