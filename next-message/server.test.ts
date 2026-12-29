@@ -6,6 +6,7 @@ import {
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
 import plugin from "./server.js";
+import { buildCodexExecArgs } from "./host.js";
 import {
   WORKER_METADATA_ROLE,
   buildContextTurns,
@@ -177,6 +178,28 @@ describe("next-message-logic", () => {
     expect(prompt).toContain("Keep replies under 6 words");
     expect(prompt).toContain("Thread title: Parser cleanup");
     expect(prompt).toContain("Assistant: Done! Should I add benchmarks?");
+  });
+
+  it("builds ephemeral codex exec arguments that never persist sessions", () => {
+    const args = buildCodexExecArgs(
+      {
+        model: "gpt-6-luna",
+        reasoningLevel: "low",
+        serviceTier: "fast",
+      },
+      "out.txt",
+    );
+    expect(args).toContain("exec");
+    expect(args).toContain("--ephemeral");
+    expect(args).toContain("--sandbox");
+    expect(args).toContain("read-only");
+    expect(args).toContain("--output-last-message");
+    expect(args).toContain("out.txt");
+    expect(args).toContain("--model");
+    expect(args).toContain("gpt-6-luna");
+    expect(args).toContain('model_reasoning_effort="low"');
+    expect(args).toContain('service_tier="fast"');
+    expect(args[args.length - 1]).toBe("-");
   });
 });
 
@@ -377,6 +400,223 @@ describe("next-message server plugin", () => {
 
     await harness.dispose();
   });
+
+  it("runs Codex suggestions through the ephemeral host entry without spawning a BB thread", async () => {
+    const thread = makeThreadResponse({
+      id: "thr_codex_demo",
+      projectId: "proj_1",
+      environmentId: "env_1",
+      providerId: "codex",
+      title: "Fix login",
+    });
+
+    const spawnCalls: unknown[] = [];
+    const hostCalls: Array<{
+      method: string;
+      hostId: string;
+      input: unknown;
+    }> = [];
+
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "next-message",
+      settings: {
+        suggestionCount: 2,
+      },
+      experimental_callHostRpc: async (call) => {
+        hostCalls.push({
+          method: call.method,
+          hostId: call.hostId,
+          input: call.input,
+        });
+        return {
+          output: JSON.stringify(["Run the tests", "Show the diff"]),
+        };
+      },
+      sdk: {
+        system: {
+          config: async () => ({ primaryHostId: "host_local" }) as never,
+        },
+        providers: {
+          list: async () => [{ id: "codex", available: true }] as never,
+          models: async () =>
+            ({
+              models: [{ id: "gpt-6-luna", displayName: "GPT-6-Luna" }],
+            }) as never,
+        },
+        threads: {
+          list: async () => [],
+          get: async () => thread,
+          timeline: async () => ({
+            rows: [
+              { kind: "conversation", role: "user", text: "Fix login" },
+              {
+                kind: "conversation",
+                role: "assistant",
+                text: "Done. Want me to run tests?",
+              },
+            ],
+          }),
+          spawn: async (args) => {
+            spawnCalls.push(args);
+            throw new Error("Codex should not spawn a persistent BB thread");
+          },
+        },
+      },
+    });
+
+    await plugin(bb);
+
+    await harness.emitThreadEvent("thread.idle", {
+      thread,
+      lastAssistantText: "Done. Want me to run tests?",
+    });
+
+    await vi.waitFor(async () => {
+      const state = (await harness.callRpc("getSuggestions", {
+        threadId: thread.id,
+      })) as {
+        status: string;
+        suggestions: string[];
+        providerId: string | null;
+        model: string | null;
+      };
+      expect(state.status).toBe("ready");
+      expect(state.suggestions).toEqual(["Run the tests", "Show the diff"]);
+      expect(state.providerId).toBe("codex");
+      expect(state.model).toBe("gpt-6-luna");
+    });
+
+    expect(spawnCalls).toHaveLength(0);
+    expect(hostCalls).toHaveLength(1);
+    expect(hostCalls[0]).toEqual({
+      method: "completeCodex",
+      hostId: "host_local",
+      input: expect.objectContaining({
+        model: "gpt-6-luna",
+        reasoningLevel: "low",
+        serviceTier: "fast",
+      }),
+    });
+
+    await harness.dispose();
+  });
+
+  it("aborts an in-flight Codex host call when dismissed and stays idle", async () => {
+    const thread = makeThreadResponse({
+      id: "thr_codex_cancel",
+      projectId: "proj_1",
+      environmentId: "env_1",
+      providerId: "codex",
+    });
+
+    let capturedSignal: AbortSignal | undefined;
+    let hostStarted!: () => void;
+    const startedPromise = new Promise<void>((resolve) => {
+      hostStarted = resolve;
+    });
+
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "next-message",
+      experimental_callHostRpc: async (call) => {
+        capturedSignal = call.signal;
+        hostStarted();
+        await new Promise((_, reject) => {
+          call.signal?.addEventListener("abort", () =>
+            reject(call.signal?.reason ?? new Error("aborted")),
+          );
+        });
+        return { output: '["Should not be saved"]' };
+      },
+      sdk: {
+        system: {
+          config: async () => ({ primaryHostId: "host_local" }) as never,
+        },
+        providers: {
+          list: async () => [{ id: "codex", available: true }] as never,
+          models: async () =>
+            ({
+              models: [{ id: "gpt-6-luna", displayName: "GPT-6-Luna" }],
+            }) as never,
+        },
+        threads: {
+          list: async () => [],
+          get: async () => thread,
+          timeline: async () => ({
+            rows: [{ kind: "conversation", role: "user", text: "Hi" }],
+          }),
+        },
+      },
+    });
+
+    await plugin(bb);
+
+    const generating = harness.callRpc("regenerate", { threadId: thread.id });
+    await startedPromise;
+    await harness.callRpc("dismiss", { threadId: thread.id });
+    await generating;
+
+    expect(capturedSignal?.aborted).toBe(true);
+    const state = (await harness.callRpc("getSuggestions", {
+      threadId: thread.id,
+    })) as { status: string; suggestions: string[] };
+    expect(state).toMatchObject({ status: "idle", suggestions: [] });
+
+    await harness.dispose();
+  });
+
+  it("reports Codex host RPC errors and falls back across host resolution sources", async () => {
+    const thread = makeThreadResponse({
+      id: "thr_codex_err",
+      projectId: "proj_1",
+      environmentId: "env_remote",
+      providerId: "codex",
+    });
+
+    const hostIds: string[] = [];
+    const { bb, harness } = createFakePluginHost({
+      pluginId: "next-message",
+      experimental_callHostRpc: async (call) => {
+        hostIds.push(call.hostId);
+        throw new Error("Codex CLI (`codex`) was not found on PATH");
+      },
+      sdk: {
+        system: {
+          config: async () => ({ primaryHostId: null }) as never,
+        },
+        environments: {
+          get: async () => ({ id: "env_remote", hostId: "host_remote" }) as never,
+        },
+        providers: {
+          list: async () => [{ id: "codex", available: true }] as never,
+          models: async () =>
+            ({
+              models: [{ id: "gpt-6-luna", displayName: "GPT-6-Luna" }],
+            }) as never,
+        },
+        threads: {
+          list: async () => [],
+          get: async () => thread,
+          timeline: async () => ({
+            rows: [{ kind: "conversation", role: "user", text: "Hi" }],
+          }),
+        },
+      },
+    });
+
+    await plugin(bb);
+
+    const result = (await harness.callRpc("regenerate", {
+      threadId: thread.id,
+    })) as { status: string; error: string | null; suggestions: string[] };
+    expect(hostIds).toEqual(["host_remote"]);
+    expect(result).toMatchObject({
+      status: "error",
+      suggestions: [],
+      error: expect.stringContaining("not found on PATH"),
+    });
+
+    await harness.dispose();
+  });
 });
 
 describe("next-message generation lifecycle", () => {
@@ -399,7 +639,7 @@ describe("next-message generation lifecycle", () => {
       stored?: Record<string, unknown>;
     } = {},
   ) {
-    const thread = makeThreadResponse({ id: "thr_a", providerId: "codex" });
+    const thread = makeThreadResponse({ id: "thr_a", providerId: "claude-code" });
     const worker = makeThreadResponse({ id: "thr_w", visibility: "hidden" });
     const deleted: string[] = [];
     const waiting = vi.fn();
@@ -409,7 +649,7 @@ describe("next-message generation lifecycle", () => {
         providers: {
           list: async () => {
             await options.onProvidersList?.();
-            return [{ id: "codex", available: true }] as never;
+            return [{ id: "claude-code", available: true }] as never;
           },
           models: async () => ({ models: [] }) as never,
         },

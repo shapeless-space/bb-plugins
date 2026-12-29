@@ -6,7 +6,7 @@ Generate lightweight, context-aware next-message suggestions above BB's thread c
 
 ## Features
 
-- **Reuses existing BB harnesses**: Runs a fast, tool-free ephemeral hidden turn on any BB provider and lightweight model you already have configured (e.g. Haiku, Flash, Mini), then deletes the hidden worker automatically. The worker runs in an empty folder outside your project with bb's most restricted permission mode.
+- **Reuses existing BB harnesses**: Runs a fast, tool-free ephemeral turn on any BB provider and lightweight model you already have configured (e.g. Luna, Haiku, Flash, Mini). Codex runs via `codex exec --ephemeral` in a temp directory so it never clutters the Codex app's recent chats; other providers run a short hidden worker thread in an empty folder outside your project and delete it automatically.
 - **Native Provider & Model picker**: Configure the exact provider, model, reasoning level, and service tier right in **Settings → Plugins → Next Message**, or choose **Match current thread**. If you choose nothing, it uses the first available fast Codex Luna or Claude Haiku model.
 - **One slim suggestion above the chatbox**: A single pill floats in the gap above the composer. It takes no layout space, so the chatbox never moves when it appears, hides as you type, or is dismissed.
   - **Desktop**: Press **`Tab`** (or click) to accept; **`Shift+Tab`** / **`Shift+click`** toggles between send and fill; **`Alt+]`** / **`Alt+[`** cycles suggestions; **`Esc`** dismisses. Cycling, accepting and dismissing are bb commands you can rebind in **Settings → Keyboard**; `Tab`, `Shift+Tab` and `Esc` are built in.

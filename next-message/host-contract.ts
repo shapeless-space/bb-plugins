@@ -1,0 +1,27 @@
+import { defineRpcContract } from "@get-bb/plugin-sdk";
+import { z } from "zod";
+
+export const codexCompleteInputSchema = z
+  .object({
+    prompt: z.string().min(1),
+    model: z.string().trim().optional(),
+    reasoningLevel: z.string().trim().optional(),
+    serviceTier: z.string().trim().optional(),
+  })
+  .strict();
+
+export const codexCompleteOutputSchema = z
+  .object({
+    output: z.string(),
+  })
+  .strict();
+
+export const hostContract = defineRpcContract({
+  completeCodex: {
+    input: codexCompleteInputSchema,
+    output: codexCompleteOutputSchema,
+  },
+});
+
+export type CodexCompleteInput = z.infer<typeof codexCompleteInputSchema>;
+export type CodexCompleteOutput = z.infer<typeof codexCompleteOutputSchema>;

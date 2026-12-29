@@ -5,7 +5,7 @@ description: "Inspect, generate, or configure lightweight next-message suggestio
 
 # Next Message
 
-The `next-message` plugin watches finished turns (`thread.idle`) and reuses your existing BB providers and harnesses (spawning an ephemeral hidden worker thread that is automatically deleted after returning suggestions) to render one slim suggestion pill in the gap above the empty thread composer, without shifting the layout—press `Tab` on desktop or tap on mobile to send or fill.
+The `next-message` plugin watches finished turns (`thread.idle`) and reuses your existing BB providers and harnesses (running `codex exec --ephemeral` for Codex so nothing is persisted to the Codex app's recent chats, or spawning an ephemeral hidden worker thread that is automatically deleted for other providers) to render one slim suggestion pill in the gap above the empty thread composer, without shifting the layout—press `Tab` on desktop or tap on mobile to send or fill.
 
 ## CLI commands
 

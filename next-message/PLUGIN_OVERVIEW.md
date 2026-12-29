@@ -12,7 +12,7 @@ When an agent finishes, a small bar with a suggested reply appears just above th
 
 ## How it works
 
-After each turn, the plugin starts a short hidden thread that reads the recent messages (8 by default) and writes the suggestions. It works in an empty folder outside your project, is told not to use tools, and is deleted when it finishes.
+After each turn, the plugin reads the recent messages (8 by default) and generates the suggestions in an isolated folder outside your project with tools disabled. For Codex, it runs `codex exec --ephemeral` on the host so suggestion requests never appear in the Codex app's recent chats; for other providers, it runs a short hidden worker thread and deletes it when it finishes.
 
 ## Cost and requirements
 

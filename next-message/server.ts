@@ -6,6 +6,7 @@ import {
   type BbPluginApi,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { hostContract } from "./host-contract.js";
 import {
   WORKER_METADATA_ROLE,
   WORKER_WAIT_TIMEOUT_MS,
@@ -137,6 +138,7 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   const loadedAt = Date.now();
+  const host = bb.hosts.experimental_client({ contract: hostContract });
   const inFlightByThread = new Map<string, ActiveGeneration>();
   // Includes cancelled generations that are still cleaning up their worker.
   const running = new Set<ActiveGeneration>();
@@ -338,6 +340,40 @@ export default async function plugin(bb: BbPluginApi) {
     return personal.id;
   }
 
+  /**
+   * Resolve the enrolled host where ephemeral Codex CLI suggestions should run.
+   * Prefers the server's primary host (matching personal-workspace behavior),
+   * then the source thread's environment host, then any connected host.
+   */
+  async function resolveCodexHostId(
+    sourceEnvironmentId: string | null | undefined,
+    signal: AbortSignal,
+  ): Promise<string> {
+    try {
+      const config = await bb.sdk.system.config({ signal });
+      if (config.primaryHostId) return config.primaryHostId;
+    } catch {
+      // Fall through to environment or host lookup.
+    }
+    if (sourceEnvironmentId) {
+      try {
+        const env = await bb.sdk.environments.get({
+          environmentId: sourceEnvironmentId,
+          signal,
+        });
+        if (env.hostId) return env.hostId;
+      } catch {
+        // Fall through to host lookup.
+      }
+    }
+    const hosts = await bb.sdk.hosts.list({ signal });
+    const connected = hosts.find((h) => h.status === "connected") ?? hosts[0];
+    if (!connected) {
+      throw new Error("No connected host is available to run Codex");
+    }
+    return connected.id;
+  }
+
   interface GenerateArgs {
     threadId: string;
     threadTitle?: string | null;
@@ -437,40 +473,71 @@ export default async function plugin(bb: BbPluginApi) {
         });
       }
 
-      const personalProjectId = await findPersonalProjectId();
-      signal.throwIfAborted();
-      const worker = await bb.sdk.threads.spawn({
-        projectId: personalProjectId,
-        environment: { type: "host", workspace: { type: "personal" } },
-        permissionMode: "accept-edits",
-        visibility: "hidden",
-        title: "Next Message suggestion",
-        prompt: buildHarnessPrompt({
-          turns,
-          count: resolved.suggestionCount,
-          threadTitle: args.threadTitle ?? sourceThread.title ?? null,
-          customInstructions: resolved.customInstructions,
-        }),
-        ...target,
-        pluginMetadata: {
-          role: WORKER_METADATA_ROLE,
-          sourceThreadId: threadId,
-        },
+      const prompt = buildHarnessPrompt({
+        turns,
+        count: resolved.suggestionCount,
+        threadTitle: args.threadTitle ?? sourceThread.title ?? null,
+        customInstructions: resolved.customInstructions,
       });
-      // Set before the next await so thread.failed can find this generation.
-      generation.workerThreadId = worker.id;
-      signal.throwIfAborted();
 
-      await bb.sdk.threads.wait({
-        threadId: worker.id,
-        status: "idle",
-        timeoutMs: WORKER_WAIT_TIMEOUT_MS,
-        signal,
-      });
-      const { output } = await bb.sdk.threads.output({
-        threadId: worker.id,
-        signal,
-      });
+      let output: string | null | undefined;
+      if (target.providerId === "codex") {
+        // Run Codex via `codex exec --ephemeral` on the host so suggestion
+        // requests never persist sessions into the Codex app's Recent chats.
+        const hostId = await resolveCodexHostId(
+          sourceThread.environmentId,
+          signal,
+        );
+        signal.throwIfAborted();
+        const res = await host.call(
+          "completeCodex",
+          {
+            prompt,
+            ...(target.model ? { model: target.model } : {}),
+            ...(target.reasoningLevel
+              ? { reasoningLevel: target.reasoningLevel }
+              : {}),
+            ...(target.serviceTier ? { serviceTier: target.serviceTier } : {}),
+          },
+          {
+            hostId,
+            signal,
+            timeoutMs: WORKER_WAIT_TIMEOUT_MS,
+          },
+        );
+        output = res.output;
+      } else {
+        const personalProjectId = await findPersonalProjectId();
+        signal.throwIfAborted();
+        const worker = await bb.sdk.threads.spawn({
+          projectId: personalProjectId,
+          environment: { type: "host", workspace: { type: "personal" } },
+          permissionMode: "accept-edits",
+          visibility: "hidden",
+          title: "Next Message suggestion",
+          prompt,
+          ...target,
+          pluginMetadata: {
+            role: WORKER_METADATA_ROLE,
+            sourceThreadId: threadId,
+          },
+        });
+        // Set before the next await so thread.failed can find this generation.
+        generation.workerThreadId = worker.id;
+        signal.throwIfAborted();
+
+        await bb.sdk.threads.wait({
+          threadId: worker.id,
+          status: "idle",
+          timeoutMs: WORKER_WAIT_TIMEOUT_MS,
+          signal,
+        });
+        const res = await bb.sdk.threads.output({
+          threadId: worker.id,
+          signal,
+        });
+        output = res.output;
+      }
       const suggestions = parseSuggestionsResponse(
         output ?? "",
         resolved.suggestionCount,
