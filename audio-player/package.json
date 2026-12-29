@@ -1,0 +1,45 @@
+{
+  "name": "bb-plugin-audio-player",
+  "version": "0.1.0",
+  "type": "module",
+  "keywords": [
+    "bb-plugin"
+  ],
+  "engines": {
+    "bb": ">=0.52",
+    "bbPluginSdk": ">=0.6.343"
+  },
+  "bb": {
+    "name": "Audio Player",
+    "description": "Play audio from your workspace directly in chat on mobile and desktop.",
+    "branding": {
+      "icon": "AudioLines"
+    },
+    "server": "./server.ts",
+    "app": "./app.tsx",
+    "skills": [
+      "skills"
+    ],
+    "host": "./host.ts"
+  },
+  "dependencies": {
+    "marked": "^18.4.5",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "0.6.343",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^5.7.0"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test *.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "build": "bb plugin build",
+    "test:browser": "node --experimental-strip-types --test playback.browser.mjs"
+  },
+  "license": "MIT"
+}

@@ -6,3 +6,5 @@ plugins:
     path: ./move-thread
   - name: next-message
     path: ./next-message
+  - name: audio-player
+    path: ./audio-player

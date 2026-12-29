@@ -10,6 +10,7 @@ The authoritative list of plugins lives in [`plugins.yaml`](./plugins.yaml).
 | --- | --- | --- |
 | `move-thread` | [`./move-thread`](./move-thread) | Move conversations between BB projects with multi-stage archive and live post-import verification. |
 | `next-message` | [`./next-message`](./next-message) | Generate lightweight, context-aware next-message suggestions above the composer. |
+| `audio-player` | [`./audio-player`](./audio-player) | Play workspace audio inline in BB chat on mobile and desktop. |
 
 ## Install & update all plugins
 

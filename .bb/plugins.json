@@ -10,6 +10,10 @@
     {
       "name": "next-message",
       "source": "./next-message"
+    },
+    {
+      "name": "audio-player",
+      "source": "./audio-player"
     }
   ]
 }
