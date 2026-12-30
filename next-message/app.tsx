@@ -23,6 +23,7 @@ import type {
   rpcContract,
 } from "./server";
 import { threadSuggestionsSchema } from "./next-message-schemas.js";
+import { MemorySettingsSection } from "./memory-settings.js";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 
@@ -768,6 +769,14 @@ export default definePluginApp((app) => {
     description:
       "Choose a fast Codex (Luna) or Claude Code (Haiku) model—or any other installed BB provider.",
     component: NextMessageSettingsSection,
+  });
+
+  app.slots.settingsSection({
+    id: "memory",
+    title: "Memory",
+    description:
+      "What Next Message has learned about how you reply, saved per project.",
+    component: MemorySettingsSection,
   });
 
   app.composer.customize({

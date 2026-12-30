@@ -3,6 +3,7 @@ When an agent finishes, a small bar with a suggested reply appears just above th
 ## What you get
 
 - Three suggestions per turn by default, based on the latest messages in the thread.
+- A short memory per project of what you usually do next, which you can read, edit or clear.
 - **Desktop:** `Tab` or a click sends the suggestion. `Shift+Tab` puts it in the composer so you can edit it first. `Alt+]` and `Alt+[` switch suggestions, and `Esc` dismisses them.
 - **Phone:** tap to send, or use the arrows to switch.
 - **Suggest next message** in the composer's `+` menu, for when you want suggestions on demand.
@@ -14,9 +15,12 @@ When an agent finishes, a small bar with a suggested reply appears just above th
 
 After each turn, the plugin reads the recent messages (8 by default) and generates the suggestions in an isolated folder outside your project with tools disabled. For Codex, it runs `codex exec --ephemeral` on the host so suggestion requests never appear in the Codex app's recent chats; for other providers, it runs a short hidden worker thread and deletes it when it finishes.
 
+After 10 replies in a project, the plugin summarizes how you reply and saves that summary in BB. It updates the summary after every 20 new replies and adds it to each suggestion request. Turn off **Learn from past replies** to stop this.
+
 ## Cost and requirements
 
 - You need at least one provider already set up in BB, such as Codex or Claude Code. No extra API key is needed.
-- Every finished turn in a visible thread makes one extra model request. It counts toward your provider's usage limits or bill, and sends the recent messages to that provider.
+- Every finished turn in a visible thread makes one extra model request. It counts toward your provider's usage limits or bill, and sends the recent messages and the project's memory to that provider.
+- Each memory update makes one more request. It sends up to 80 of your recent replies in that project, with the end of the agent message before each. Links, long paths and strings that look like keys are left out.
 - By default the plugin picks a small Codex Luna or Claude Haiku model. **Match current thread** uses the thread's own model, which can cost more.
 - To stop automatic requests, turn off **Auto-suggest after turns**.

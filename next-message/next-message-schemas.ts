@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MEMORY_MAX_CHARS } from "./memory-logic.js";
 
 export const clickBehaviorSchema = z.enum(["send", "fill"]);
 
@@ -87,6 +88,50 @@ export const storedModelSelectionSchema = z
   .strict();
 
 export type StoredModelSelection = z.infer<typeof storedModelSelectionSchema>;
+
+// Not strict: a field that a later version adds or drops must not lose the text.
+export const storedMemorySchema = z.object({
+  text: z.string(),
+  /** How many replies the text was learned from. */
+  replies: z.number().int(),
+  /** Send time of the newest reply already learned from. */
+  coveredThrough: z.number(),
+  updatedAt: z.number().nullable(),
+  /** Send time of the newest reply when an update last failed, or 0. */
+  failedThrough: z.number().default(0),
+  error: z.string().nullable(),
+});
+
+export type StoredMemory = z.infer<typeof storedMemorySchema>;
+
+export const memoryTextSchema = z.string().trim().min(1).max(MEMORY_MAX_CHARS);
+
+export const projectMemorySchema = z
+  .object({
+    projectId: z.string(),
+    projectName: z.string(),
+    text: z.string(),
+    replies: z.number().int(),
+    updatedAt: z.number().nullable(),
+    error: z.string().nullable(),
+    updating: z.boolean(),
+  })
+  .strict();
+
+export type ProjectMemory = z.infer<typeof projectMemorySchema>;
+
+export const memoryStateSchema = z
+  .object({
+    enabled: z.boolean(),
+    projects: z.array(projectMemorySchema),
+  })
+  .strict();
+
+export type MemoryState = z.infer<typeof memoryStateSchema>;
+
+export const memoryUpdateResultSchema = z
+  .object({ updated: z.boolean() })
+  .strict();
 
 export const dismissResultSchema = z
   .object({

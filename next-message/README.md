@@ -11,6 +11,7 @@ Generate lightweight, context-aware next-message suggestions above BB's thread c
 - **One slim suggestion above the chatbox**: A single pill floats in the gap above the composer. It takes no layout space, so the chatbox never moves when it appears, hides as you type, or is dismissed.
   - **Desktop**: Press **`Tab`** (or click) to accept; **`Shift+Tab`** / **`Shift+click`** toggles between send and fill; **`Alt+]`** / **`Alt+[`** cycles suggestions; **`Esc`** dismisses. Cycling, accepting and dismissing are bb commands you can rebind in **Settings → Keyboard**; `Tab`, `Shift+Tab` and `Esc` are built in.
   - **Phone / Touch**: Tap the pill to accept, `‹` `›` to switch suggestions, or `×` to dismiss.
+- **Learns how you reply**: Keeps a short memory per project of what you usually do next, such as asking for a review before you commit. It builds one after 10 replies, then updates it in the background after every 20 new ones, so suggestions never wait. Read, edit, update or clear it under **Memory** in the plugin settings, or with `bb next-message memory show|update|clear`. Turn off **Learn from past replies** to stop it.
 - **Stays out of your way**: Automatically disappears the instant you type or while the agent is running, and clears stale suggestions as soon as a new turn starts.
 - **On-demand & keyboard friendly**: Includes a **Suggest next message** entry in the composer `+` menu, **Command Palette** actions (search for `Next Message`), and `bb next-message` CLI commands.
 

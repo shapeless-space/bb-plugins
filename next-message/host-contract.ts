@@ -13,6 +13,8 @@ export const codexCompleteInputSchema = z
 export const codexCompleteOutputSchema = z
   .object({
     output: z.string(),
+    /** Why the lean request failed, when a full one had to answer instead. */
+    leanError: z.string().optional(),
   })
   .strict();
 

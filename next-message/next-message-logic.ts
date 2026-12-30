@@ -23,6 +23,7 @@ export const DEFAULT_MAX_CHARS_PER_MESSAGE = 1600;
 export const DEFAULT_MAX_TOTAL_CHARS = 8000;
 export const WORKER_WAIT_TIMEOUT_MS = 45_000;
 export const WORKER_METADATA_ROLE = "next-message-worker";
+export const MEMORY_WORKER_METADATA_ROLE = "next-message-memory-worker";
 
 /** Fallback curated list of fast Codex (Luna) and Claude Code (Haiku) models. */
 export const FALLBACK_CURATED_MODELS: readonly CuratedModelOption[] = [
@@ -248,6 +249,7 @@ export function buildHarnessPrompt(args: {
   count: number;
   threadTitle?: string | null;
   customInstructions?: string | null;
+  memory?: string | null;
 }): string {
   const count = Math.max(1, Math.min(3, Math.floor(args.count)));
   const custom = args.customInstructions?.trim() ?? "";
@@ -275,6 +277,16 @@ export function buildHarnessPrompt(args: {
       (turn) => `${turn.role === "user" ? "User" : "Assistant"}: ${turn.text}`,
     )
     .join("\n\n");
+
+  const memory = args.memory?.trim() ?? "";
+  if (memory.length > 0) {
+    lines.push(
+      "",
+      "What this user tends to do (learned from their past replies in this project):",
+      memory,
+      "Apply a habit only when it fits where the conversation is now. Never suggest a step that is already done.",
+    );
+  }
 
   lines.push("");
   if (args.threadTitle && args.threadTitle.trim().length > 0) {

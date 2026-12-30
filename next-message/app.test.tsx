@@ -422,4 +422,89 @@ describe("next-message frontend app", () => {
     });
     expect(slot.queryByText("Stale old suggestion")).toBeNull();
   });
+
+  it("shows, edits and updates a project's memory", async () => {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const section = app.settingsSections.find((item) => item.id === "memory");
+    const project = (id: string, text: string, updatedAt: number | null) => ({
+      projectId: id,
+      projectName: id,
+      text,
+      replies: 12,
+      updatedAt,
+      error: null,
+      updating: false,
+    });
+    const projects = [
+      project("proj_empty", "", null),
+      project("proj_1", "- Commits last", 1000),
+    ];
+    const save = vi.fn((input: { projectId: string; text: string }) => {
+      projects[1] = { ...projects[1]!, text: input.text };
+      return { ok: true as const };
+    });
+    const update = vi.fn(() => ({ updated: true }));
+    const slot = renderSlot(section!, {}, {
+      rpc: {
+        getMemory: () => ({ enabled: true, projects: [...projects] }),
+        saveMemory: save,
+        updateMemory: update,
+      },
+    });
+
+    // Opens on the project whose memory changed last.
+    const box = (await slot.findByLabelText("Memory")) as HTMLTextAreaElement;
+    expect(box.value).toBe("- Commits last");
+    expect(slot.queryByText(/learned from 12 replies/)).not.toBeNull();
+
+    fireEvent.change(box, { target: { value: "- Reviews first" } });
+    // A draft must be saved or discarded before an update can replace it.
+    expect(slot.queryByText("Update memory")).toBeNull();
+    fireEvent.click(slot.getByText("Save"));
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith({
+        projectId: "proj_1",
+        text: "- Reviews first",
+      }),
+    );
+    fireEvent.click(await slot.findByText("Update memory"));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({ projectId: "proj_1" }),
+    );
+  });
+
+  it("ignores a memory response that arrives after a newer one", async () => {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const section = app.settingsSections.find((item) => item.id === "memory");
+    const state = (updating: boolean) => ({
+      enabled: true,
+      projects: [
+        {
+          projectId: "proj_1",
+          projectName: "Demo",
+          text: "- Commits last",
+          replies: 77,
+          updatedAt: 1000,
+          error: null,
+          updating,
+        },
+      ],
+    });
+    let resolveOld!: (value: unknown) => void;
+    const old = new Promise((resolve) => (resolveOld = resolve));
+    let calls = 0;
+    const slot = renderSlot(section!, {}, {
+      rpc: {
+        getMemory: () => {
+          calls += 1;
+          return (calls === 1 ? old : state(false)) as never;
+        },
+      },
+    });
+    await slot.behavior.emitRealtime("memory-changed", { projectId: "proj_1" });
+    await slot.findByText(/learned from 77 replies/);
+    resolveOld(state(true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(slot.queryByText("Updating…")).toBeNull();
+  });
 });
