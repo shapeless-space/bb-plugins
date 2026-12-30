@@ -1,5 +1,9 @@
-import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import {
+  experimental_BbHttpError as BbHttpError,
+  type BbPluginApi,
+} from "@get-bb/plugin-sdk";
+import {
+  MEMORY_FIRST_MOMENTS,
   MEMORY_FIRST_REPLIES,
   MEMORY_MAX_MOMENTS,
   buildMemoryPrompt,
@@ -20,6 +24,7 @@ import {
   type StoredMemory,
 } from "./next-message-schemas.js";
 
+/** Sent when a project's memory, or whether memory is on, may have changed. */
 export const MEMORY_CHANGED_CHANNEL = "memory-changed";
 
 const MEMORY_KEY_PREFIX = "memory:";
@@ -45,6 +50,10 @@ export interface ProjectMemoryOptions {
     sourceThreadId: string;
     signal: AbortSignal;
   }): Promise<string>;
+}
+
+function isNotFound(err: unknown): boolean {
+  return err instanceof BbHttpError && err.status === 404;
 }
 
 const EMPTY_MEMORY: StoredMemory = {
@@ -160,9 +169,11 @@ export function createProjectMemory(options: ProjectMemoryOptions) {
           .slice(i, i + TIMELINE_CONCURRENCY)
           .map(([threadId, list]) => readThreadMoments(threadId, list, signal)),
       );
-      // A thread that was deleted meanwhile must not stop the update.
       for (const result of batch) {
         if (result.status === "fulfilled") moments.push(...result.value);
+        // Skip a deleted thread. Any other failure may pass, so stop here
+        // rather than mark replies as learned that were never read.
+        else if (!isNotFound(result.reason)) throw result.reason;
       }
     }
     signal.throwIfAborted();
@@ -202,8 +213,10 @@ export function createProjectMemory(options: ProjectMemoryOptions) {
     try {
       const moments = await readMoments(replies, signal);
       const latest = moments.at(-1);
-      if (!latest) {
-        throw new Error("Could not read the conversations behind these replies");
+      if (!latest || (!hasMemory && moments.length < MEMORY_FIRST_MOMENTS)) {
+        throw new Error(
+          "Could not find enough of the conversations behind these replies",
+        );
       }
       const output = await options.complete({
         prompt: buildMemoryPrompt({ moments, currentMemory: current.text }),

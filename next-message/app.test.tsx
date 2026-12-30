@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, waitFor } from "@testing-library/react";
+import { fireEvent, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 
@@ -506,5 +506,45 @@ describe("next-message frontend app", () => {
     resolveOld(state(true));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(slot.queryByText("Updating…")).toBeNull();
+  });
+
+  it("clears memory only after a confirmation", async () => {
+    const app = await loadPluginApp(() => import("./app.js"));
+    const section = app.settingsSections.find((item) => item.id === "memory");
+    const clear = vi.fn(() => ({ ok: true as const }));
+    const slot = renderSlot(section!, {}, {
+      rpc: {
+        getMemory: () => ({
+          enabled: true,
+          projects: [
+            {
+              projectId: "proj_clear",
+              projectName: "Demo",
+              text: "- Commits last",
+              replies: 31,
+              updatedAt: 1000,
+              error: null,
+              updating: false,
+            },
+          ],
+        }),
+        clearMemory: clear,
+      },
+    });
+    const view = within(
+      (await slot.findByText(/learned from 31 replies/)).closest<HTMLElement>(
+        "[data-bb-plugin-root]",
+      )!,
+    );
+    fireEvent.click(view.getByText("Clear"));
+    expect(clear).not.toHaveBeenCalled();
+    fireEvent.click(view.getByText("Keep"));
+    expect(view.queryByText("Delete memory")).toBeNull();
+
+    fireEvent.click(view.getByText("Clear"));
+    fireEvent.click(view.getByText("Delete memory"));
+    await waitFor(() =>
+      expect(clear).toHaveBeenCalledWith({ projectId: "proj_clear" }),
+    );
   });
 });

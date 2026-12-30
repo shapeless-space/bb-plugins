@@ -7,7 +7,7 @@ import {
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { hostContract } from "./host-contract.js";
-import { createProjectMemory } from "./memory.js";
+import { MEMORY_CHANGED_CHANNEL, createProjectMemory } from "./memory.js";
 import {
   MEMORY_WORKER_METADATA_ROLE,
   WORKER_METADATA_ROLE,
@@ -173,6 +173,12 @@ export default async function plugin(bb: BbPluginApi) {
       experimental_schema: z.string().max(1000),
       default: "",
     },
+  });
+
+  settings.onChange((next, prev) => {
+    if (next.memory !== prev.memory) {
+      bb.realtime.publish(MEMORY_CHANGED_CHANNEL, {});
+    }
   });
 
   const loadedAt = Date.now();

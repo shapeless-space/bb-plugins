@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { experimental_BbHttpError as BbHttpError } from "@get-bb/plugin-sdk";
 import {
   createFakePluginHost,
   makeThreadResponse,
@@ -155,11 +156,17 @@ describe("project memory", () => {
       providerId: "codex",
     });
     let sent = 0;
-    const replies: { text: string; createdAt: number; projectId: string }[] =
-      [];
+    const replies: {
+      text: string;
+      createdAt: number;
+      projectId: string;
+      threadId: string;
+    }[] = [];
     const prompts = { memory: [] as string[], suggestion: [] as string[] };
     const hooks = {
       onMemory: async (_signal?: AbortSignal): Promise<string> => BULLETS,
+      /** Runs before a thread is read for memory; throw to fail that read. */
+      onReadThread: (_threadId: string): void => {},
     };
     const { bb, harness } = createFakePluginHost({
       pluginId: "next-message",
@@ -191,7 +198,7 @@ describe("project memory", () => {
             return {
               entries: [...replies].reverse().slice(from, to).map((reply) => ({
                 id: `h${reply.createdAt}`,
-                threadId: "thr_1",
+                threadId: reply.threadId,
                 scope: "thread",
                 projectId: reply.projectId,
                 createdAt: reply.createdAt,
@@ -204,25 +211,36 @@ describe("project memory", () => {
         threads: {
           list: async () => [],
           get: async () => thread,
-          timeline: async () => ({
-            rows: replies.flatMap((reply) => [
+          timeline: async ({ threadId }) => {
+            hooks.onReadThread(threadId);
+            const inThread = replies.filter(
+              (reply) => reply.threadId === threadId,
+            );
+            const rows = inThread.flatMap((reply) => [
               {
                 kind: "conversation",
                 role: "assistant",
                 text: `Finished step ${reply.text}`,
               },
               { kind: "conversation", role: "user", text: reply.text },
-            ]),
-          }),
+            ]);
+            return { rows };
+          },
         },
       },
     });
-    const send = (count: number, projectId = "proj_1", since = 0) => {
+    const send = (
+      count: number,
+      projectId = "proj_1",
+      since = 0,
+      threadId = "thr_1",
+    ) => {
       for (let i = 0; i < count; i += 1) {
         sent += 1;
         replies.push({
           text: `reply ${sent}`,
           projectId,
+          threadId,
           createdAt: since + sent,
         });
       }
@@ -459,6 +477,68 @@ describe("project memory", () => {
     t.send(10, "proj_1", Date.now());
     await t.finishTurn();
     expect((await t.project()).text).toBe(BULLETS);
+    await t.harness.dispose();
+  });
+
+  it("retries later, keeping every reply, when a thread cannot be read", async () => {
+    const t = setup();
+    await plugin(t.bb);
+    t.send(8);
+    t.send(2, "proj_1", 0, "thr_flaky");
+    t.hooks.onReadThread = (threadId) => {
+      if (threadId === "thr_flaky") throw new Error("connection lost");
+    };
+    await t.finishTurn();
+    expect(t.prompts.memory).toHaveLength(0);
+    expect(await t.project()).toMatchObject({
+      text: "",
+      error: "connection lost",
+    });
+
+    t.hooks.onReadThread = () => {};
+    t.send(5);
+    await t.finishTurn();
+    expect(t.prompts.memory[0]).toContain('User: "reply 10"');
+    expect(await t.project()).toMatchObject({ replies: 15, error: null });
+    await t.harness.dispose();
+  });
+
+  it("skips deleted threads, but needs enough replies for a first memory", async () => {
+    const t = setup();
+    await plugin(t.bb);
+    const gone = (threadId: string) => {
+      if (threadId === "thr_gone") {
+        throw new BbHttpError({
+          status: 404,
+          message: "Thread not found",
+          code: "thread_not_found",
+          body: null,
+        });
+      }
+    };
+    t.hooks.onReadThread = gone;
+    t.send(9, "proj_1", 0, "thr_gone");
+    t.send(1);
+    await t.finishTurn();
+    expect(t.prompts.memory).toHaveLength(0);
+    expect((await t.project()).error).toMatch(/enough/);
+    t.send(5);
+    await t.finishTurn();
+    expect(await t.project()).toMatchObject({ text: BULLETS, replies: 6 });
+    await t.harness.dispose();
+  });
+
+  it("tells open settings pages when memory is switched on or off", async () => {
+    const t = setup();
+    await plugin(t.bb);
+    const signals = () =>
+      t.harness.realtimeSignals.filter(
+        (signal) => signal.channel === "memory-changed",
+      ).length;
+    await t.harness.setSettings({ suggestionCount: 2 });
+    expect(signals()).toBe(0);
+    await t.harness.setSettings({ memory: false });
+    expect(signals()).toBe(1);
     await t.harness.dispose();
   });
 

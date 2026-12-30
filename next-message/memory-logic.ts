@@ -3,6 +3,8 @@ import type { ConversationTurn } from "./next-message-logic.js";
 export const MEMORY_MAX_CHARS = 900;
 /** Replies a project needs before its first memory. Fewer show no pattern. */
 export const MEMORY_FIRST_REPLIES = 10;
+/** Of those, how many must still have a readable conversation. */
+export const MEMORY_FIRST_MOMENTS = 5;
 /** New replies in a project that trigger the next update. */
 export const MEMORY_UPDATE_REPLIES = 20;
 /** New replies to wait for after a failed update. */

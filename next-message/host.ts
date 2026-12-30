@@ -15,6 +15,7 @@ const MAX_STDOUT_BYTES = 256 * 1024;
 const KILL_GRACE_MS = 2_000;
 const EXIT_GRACE_MS = 10_000;
 const MAX_LEAN_FAILURES = 2;
+const LEAN_PAUSE_MS = 60 * 60_000;
 
 /** Codex features a one-shot text answer never needs. Each adds tokens or time. */
 const UNUSED_CODEX_FEATURES = [
@@ -86,22 +87,22 @@ export function buildCodexExecArgs(
   ];
 }
 
-const CONNECTION_SETTING =
-  /^\s*\[*\s*["']?[\w.-]*(?:provider|profile|base_url|auth|login|workspace_id|proxy|network|otel)/im;
+const PROTECTED_SETTING =
+  /^\s*\[*\s*["']?[\w.-]*(?:provider|profile|base_url|auth|login|workspace_id|proxy|network|otel|analytics|feedback|telemetry|storage)/im;
 
 /**
- * Whether a Codex config decides where requests go or how they sign in.
- * Ignoring such a config could send the conversation somewhere the user did
- * not choose, and still succeed.
+ * Whether a Codex config decides where requests go, how they sign in, or what
+ * is shared or stored. Ignoring such a config would still succeed, but go
+ * against the user's choice.
  */
-export function hasConnectionSettings(configToml: string): boolean {
-  return CONNECTION_SETTING.test(configToml);
+export function hasProtectedSettings(configToml: string): boolean {
+  return PROTECTED_SETTING.test(configToml);
 }
 
 async function mustKeepUserConfig(): Promise<boolean> {
   const codexHome = process.env.CODEX_HOME || path.join(homedir(), ".codex");
   try {
-    return hasConnectionSettings(
+    return hasProtectedSettings(
       await readFile(path.join(codexHome, "config.toml"), "utf8"),
     );
   } catch (err) {
@@ -390,10 +391,12 @@ async function runFullCodex(
 /**
  * Answers a prompt with the lean request, or with a full one when that fails:
  * some setups need their config to connect, and older CLIs lack its flags.
- * After repeated failures that only the full request survives, it stays full.
+ * After repeated failures that only the full request survives, it stops trying
+ * the lean one for a while, so each answer does not wait for both.
  */
-export function createCodexRunner() {
+export function createCodexRunner(now: () => number = Date.now) {
   let leanFailures = 0;
+  let leanPausedUntil = 0;
   return async (
     input: CodexCompleteInput,
     tempDir: string,
@@ -401,7 +404,7 @@ export function createCodexRunner() {
   ): Promise<CodexCompleteOutput> => {
     if (signal.aborted) throw toError(signal.reason);
     let leanError: string | null = null;
-    if (leanFailures < MAX_LEAN_FAILURES) {
+    if (now() >= leanPausedUntil) {
       try {
         const output = await runLeanCodex(input, tempDir, signal);
         leanFailures = 0;
@@ -414,6 +417,10 @@ export function createCodexRunner() {
     const output = await runFullCodex(input, tempDir, signal);
     if (leanError === null) return { output };
     leanFailures += 1;
+    if (leanFailures >= MAX_LEAN_FAILURES) {
+      leanPausedUntil = now() + LEAN_PAUSE_MS;
+      leanError += " (using the full setup for an hour before trying again)";
+    }
     return { output, leanError };
   };
 }

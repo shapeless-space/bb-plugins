@@ -6,7 +6,7 @@ import {
   buildLeanCodexExecArgs,
   createCodexAnswerReader,
   createCodexRunner,
-  hasConnectionSettings,
+  hasProtectedSettings,
 } from "./host.js";
 
 const INPUT = { prompt: "hi", model: "gpt-6-luna", reasoningLevel: "low" };
@@ -27,18 +27,22 @@ describe("lean Codex arguments", () => {
     }
   });
 
-  it("recognizes a config that decides where requests go", () => {
+  it("recognizes a config that decides where requests go or what is shared", () => {
     for (const config of [
       'model = "x"\nmodel_provider = "azure"',
       '[model_providers.proxy]\nbase_url = "https://proxy"',
       'openai_base_url = "https://proxy"',
       'profile = "work"',
       'forced_login_method = "api"',
+      "[analytics]\nenabled = false",
+      "analytics.enabled = false",
+      "[feedback]\nenabled = false",
+      "disable_response_storage = true",
     ]) {
-      expect(hasConnectionSettings(config)).toBe(true);
+      expect(hasProtectedSettings(config)).toBe(true);
     }
     expect(
-      hasConnectionSettings(
+      hasProtectedSettings(
         'model = "x"\n# model_provider = "azure"\n[mcp_servers.docs]\ncommand = "auth-proxy"\n[projects."/a/provider"]\ntrust_level = "trusted"',
       ),
     ).toBe(false);
@@ -127,17 +131,29 @@ esac
     expect(await usedConfig()).toBe(true);
   });
 
-  it("falls back to the full request, and stops trying lean after two failures", async () => {
+  it("falls back to the full request, pauses lean after two failures, and tries again later", async () => {
     await fakeCodex("echo bad flag >&2; exit 2", "echo full answer");
-    const runner = createCodexRunner();
+    let now = 0;
+    const runner = createCodexRunner(() => now);
     const fellBack = {
       output: "full answer",
       leanError: expect.stringContaining("bad flag"),
     };
-    expect(await run(runner)).toEqual(fellBack);
-    expect(await run(runner)).toEqual(fellBack);
+    const first = await run(runner);
+    expect(first).toEqual(fellBack);
+    expect(first.leanError).not.toContain("hour");
+    // The log must say that it stops trying, not only that it failed.
+    expect((await run(runner)).leanError).toMatch(/bad flag.*for an hour/s);
+    now += 59 * 60_000;
     expect(await run(runner)).toEqual({ output: "full answer" });
     expect(await calls()).toEqual(["lean", "full", "lean", "full", "full"]);
+
+    now += 2 * 60_000;
+    expect((await run(runner)).leanError).toMatch(/for an hour/);
+    await fakeCodex(ANSWER, "echo full answer");
+    now += 61 * 60_000;
+    expect(await run(runner)).toEqual({ output: "lean answer" });
+    expect(await run(runner)).toEqual({ output: "lean answer" });
   });
 
   it("keeps trying lean when the full request fails too", async () => {

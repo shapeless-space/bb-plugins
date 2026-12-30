@@ -35,6 +35,7 @@ export function MemorySettingsSection() {
   // Kept per project, so a refresh or a project switch never loses typing.
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
 
   const requestSeqRef = useRef(0);
   const load = useCallback(async () => {
@@ -97,7 +98,10 @@ export function MemorySettingsSection() {
         <select
           aria-label="Project"
           value={projectId}
-          onChange={(event) => setSelectedId(event.target.value)}
+          onChange={(event) => {
+            setSelectedId(event.target.value);
+            setConfirmingId(null);
+          }}
           className="max-w-full rounded-md border border-border bg-card px-2 py-1.5 text-sm text-foreground"
         >
           {projects.map((item) => (
@@ -157,6 +161,35 @@ export function MemorySettingsSection() {
               Discard changes
             </Button>
           </>
+        ) : confirmingId === projectId ? (
+          <>
+            <span className="text-xs text-muted-foreground">
+              Delete this memory, including your own edits?
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={disabled}
+              onClick={() => {
+                setConfirmingId(null);
+                void run(async () => {
+                  await rpc.call("clearMemory", { projectId });
+                  return "Memory cleared";
+                }, "Could not clear memory");
+              }}
+            >
+              Delete memory
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setConfirmingId(null)}
+            >
+              Keep
+            </Button>
+          </>
         ) : (
           <>
             <Button
@@ -182,12 +215,7 @@ export function MemorySettingsSection() {
               variant="ghost"
               size="sm"
               disabled={disabled || !project.text}
-              onClick={() =>
-                void run(async () => {
-                  await rpc.call("clearMemory", { projectId });
-                  return "Memory cleared";
-                }, "Could not clear memory")
-              }
+              onClick={() => setConfirmingId(projectId)}
             >
               Clear
             </Button>
