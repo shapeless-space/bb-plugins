@@ -114,7 +114,8 @@ describe("move-thread server plugin", () => {
     expect(scan.privateDependencies).toEqual([]);
   });
 
-  it("runs all 3 verification gates, imports rewritten archive, archives original, and records history", async () => {
+  const releaseCases = it.each(["archive", "delete", "in-progress", "busy", "offline", "active", "changed", "used-copy"] as const);
+  releaseCases("requires confirmed writer release before disposition (%s)", async (release) => {
     const sourceThread = makeThreadResponse({
       id: "thr_source1234",
       projectId: "proj_personal",
@@ -131,6 +132,7 @@ describe("move-thread server plugin", () => {
       title: sourceThread.title!,
     });
 
+    const actions: string[] = [];
     const threadsStore = new Map([[sourceThread.id, sourceThread]]);
     const importedArchives = new Map<string, ParsedThreadArchive>();
 
@@ -184,6 +186,12 @@ describe("move-thread server plugin", () => {
           get: async ({ threadId }) => {
             const found = threadsStore.get(threadId);
             if (!found) throw new Error(`missing ${threadId}`);
+            if (release === "busy" && importedArchives.size && threadId === sourceThread.id) {
+              return { ...found, queuedMessageCount: 1 };
+            }
+            if (release === "used-copy" && actions.length && threadId !== sourceThread.id) {
+              return { ...found, queuedMessageCount: 1 };
+            }
             return found;
           },
           list: async () => [],
@@ -228,17 +236,30 @@ describe("move-thread server plugin", () => {
           events: {
             list: async ({ threadId }) => {
               if (threadId === sourceThread.id) {
-                return [{ id: "evt_src_2", seq: 2 }];
+                return [{ id: "evt_src_2", seq: release === "changed" && actions.length ? 3 : 2 }];
               }
               const parsed = importedArchives.get(threadId);
               const last = parsed?.events.at(-1);
               return last ? [{ id: last.id, seq: last.sequence }] : [];
             },
           },
-          archive: async ({ threadId }) => ({
-            ok: true as const,
-            archivedThreadIds: [threadId],
-          }),
+          archive: async ({ threadId }) => {
+            actions.push("archive");
+            return { ok: true as const, archivedThreadIds: [threadId] };
+          },
+          delete: async ({ threadId }) => {
+            actions.push(threadId === sourceThread.id ? "delete" : "rollback");
+            return { ok: true as const };
+          },
+          stop: async () => {
+            actions.push("stop");
+            if (release === "offline" || release === "used-copy") throw new Error("machine offline");
+            return {
+              ok: true as const,
+              status: release === "active" ? "active" as const : "idle" as const,
+              progress: release === "in-progress" ? "in-progress" as const : "complete" as const,
+            };
+          },
         },
       },
     });
@@ -263,11 +284,28 @@ describe("move-thread server plugin", () => {
       ).toHaveLength(0);
       expect(harness.inspection.sdk.callsTo("threads.archive")).toHaveLength(0);
 
-      // Full verified move passes all 3 gates and archives the original.
-      const moved = (await harness.behavior.callRpc("move_thread", {
+      expect(harness.inspection.sdk.callsTo("threads.stop")).toHaveLength(0);
+
+      const move = harness.behavior.callRpc("move_thread", {
         threadId: sourceThread.id,
         targetProjectId: "proj_target",
-      })) as MoveThreadResult;
+        originalAction: release === "delete" ? "delete" : "archive",
+      });
+      if (release !== "archive" && release !== "delete") {
+        if (release === "used-copy") {
+          await expect(move).rejects.toThrow(/kept copy/);
+          expect(actions).toEqual(["stop"]);
+        } else {
+          await expect(move).rejects.toThrow(/session release/);
+          expect(actions).toEqual(
+            release === "busy" ? ["rollback"] : ["stop", "rollback"],
+          );
+        }
+        expect(await harness.behavior.callRpc("move_history", null)).toEqual({ entries: [] });
+        return;
+      }
+      const moved = (await move) as MoveThreadResult;
+      expect(actions).toEqual(["stop", release]);
       expect(moved.dryRun).toBe(false);
       expect(moved.verification.passed).toBe(true);
       expect(moved.verification.gates.map((g) => g.gate)).toEqual([
@@ -276,8 +314,11 @@ describe("move-thread server plugin", () => {
         "post-import",
       ]);
       expect(moved.targetEnvironmentId).toBe("env_target");
-      expect(moved.originalDispositionApplied).toBe("archived");
-      expect(harness.inspection.sdk.callsTo("threads.archive")).toHaveLength(1);
+      expect(moved.originalDispositionApplied).toBe(release === "delete" ? "deleted" : "archived");
+      expect(harness.inspection.sdk.callsTo("threads.stop")).toEqual([
+        [{ threadId: sourceThread.id }],
+      ]);
+      expect(moved.warnings).toEqual([]);
 
       const history = (await harness.behavior.callRpc("move_history", null)) as {
         entries: Array<{ sourceThreadId: string; targetThreadId: string }>;
@@ -291,7 +332,7 @@ describe("move-thread server plugin", () => {
         .mockReturnValue(Date.now() + 24 * 60 * 60 * 1000);
       await harness.behavior.runSchedule("abandoned-copies");
       clock.mockRestore();
-      expect(harness.inspection.sdk.callsTo("threads.delete")).toHaveLength(0);
+      expect(actions).toEqual(["stop", release]);
 
       // CLI history lists the verified move.
       const cliHistory = await harness.behavior.runCli(["history"]);
@@ -320,6 +361,7 @@ describe("move-thread server plugin", () => {
     });
 
     let importedId = "";
+    let firstEventId = "";
     const { bb, harness } = createFakePluginHost({
       pluginId: "move-thread",
       sdk: {
@@ -367,6 +409,7 @@ describe("move-thread server plugin", () => {
           experimental_import: async ({ file }) => {
             const parsed = await parseThreadArchive(file as Uint8Array);
             importedId = parsed.header.threadId;
+            firstEventId = parsed.events[0]!.id;
             // Simulate a short import (1 row instead of 2) — Gate 3 MUST catch this!
             return { threadId: importedId, rows: 1 };
           },
@@ -374,7 +417,7 @@ describe("move-thread server plugin", () => {
             list: async ({ threadId }) =>
               threadId === sourceThread.id
                 ? [{ id: "evt_src_2", seq: 2 }]
-                : [{ id: "e1", seq: 1 }],
+                : [{ id: firstEventId, seq: 1 }],
           },
           archive: async () => ({ ok: true as const, archivedThreadIds: [] }),
           delete: async () => ({ ok: true as const }),
@@ -394,6 +437,7 @@ describe("move-thread server plugin", () => {
       ).rejects.toThrow(/post-import/i);
 
       expect(harness.inspection.sdk.callsTo("threads.archive")).toHaveLength(0);
+      expect(harness.inspection.sdk.callsTo("threads.stop")).toHaveLength(0);
       // The copy owns the agent session, so it must go; the original must not.
       const deletes = harness.inspection.sdk.callsTo("threads.delete");
       expect(deletes.map(([call]) => (call as { threadId: string }).threadId)).toEqual([
@@ -475,6 +519,7 @@ describe("move-thread server plugin", () => {
 
     async function setup(options: {
       importSavesCopy: boolean;
+      copyUsedImmediately?: boolean;
       firstDeleteFails?: boolean;
       sourceArchivedLater?: boolean;
       copyUsedLater?: boolean;
@@ -498,6 +543,7 @@ describe("move-thread server plugin", () => {
       const newest = new Map([[source.id, 2]]);
       const deleted: string[] = [];
       let copyId = "";
+      let importedEventId = "";
       let deleteFails = options.firstDeleteFails === true;
       const { bb, harness } = createFakePluginHost({
         pluginId: "move-thread",
@@ -529,7 +575,9 @@ describe("move-thread server plugin", () => {
             },
             experimental_export: async () => file,
             experimental_import: async ({ file: bytes }: { file: Uint8Array }) => {
-              copyId = (await parseThreadArchive(bytes)).header.threadId;
+              const archive = await parseThreadArchive(bytes);
+              copyId = archive.header.threadId;
+              importedEventId = archive.events.at(-1)!.id;
               if (options.importSavesCopy) {
                 threads.set(copyId, makeThreadResponse({ id: copyId, status: "idle" }));
                 newest.set(copyId, 2);
@@ -538,7 +586,7 @@ describe("move-thread server plugin", () => {
             },
             events: {
               list: async ({ threadId }: { threadId: string }) => [
-                { id: "evt", seq: newest.get(threadId) },
+                { id: options.copyUsedImmediately ? "new-event" : importedEventId, seq: newest.get(threadId) },
               ],
             },
             delete: async ({ threadId }: { threadId: string }) => {
@@ -575,6 +623,16 @@ describe("move-thread server plugin", () => {
       };
       return { harness, copyId, deleted, runCleanupLater };
     }
+
+    it("keeps a used copy even if the import reports failure and the sequence matches", async () => {
+      const { harness, deleted, runCleanupLater } = await setup({
+        importSavesCopy: true,
+        copyUsedImmediately: true,
+      });
+      await runCleanupLater();
+      expect(deleted).toEqual([]);
+      await harness.lifecycle.dispose();
+    });
 
     it("removes the copy when the import saved it but reported an error", async () => {
       const { harness, copyId, deleted } = await setup({ importSavesCopy: true });

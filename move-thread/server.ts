@@ -335,6 +335,49 @@ export default async function plugin(bb: BbPluginApi) {
     return newest?.seq ?? null;
   }
 
+  async function discardUnusedCopy(
+    copyId: string,
+    sourceId: string,
+    lastSequence: number | null,
+    reason: string,
+    importedEvents?: ReadonlyArray<{ id: string; sequence: number }>,
+  ): Promise<"kept" | "removed" | "missing"> {
+    const [copy, source] = await Promise.all([
+      findThread(copyId),
+      findThread(sourceId),
+    ]);
+    if (copy === null) {
+      // An import that timed out can appear later. Leave it for the sweep.
+      if (!importedEvents) forgetPendingImport(copyId);
+      return "missing";
+    }
+    const [latest] = await bb.sdk.threads.events.list({
+      threadId: copyId,
+      order: "desc",
+      limit: 1,
+    });
+    // A partial import can end before the expected sequence. Only discard
+    // such a copy if its last event belongs to this exact archive.
+    const unchanged = importedEvents
+      ? !latest || importedEvents.some(
+          (event) => event.sequence === latest.seq && event.id === latest.id,
+        )
+      : (latest?.seq ?? null) === lastSequence;
+    const unused =
+      (copy.status === "idle" || copy.status === "error") &&
+      (copy.queuedMessageCount ?? 0) === 0 &&
+      unchanged;
+    if (source === null || source.archivedAt !== null || !unused) {
+      bb.log.warn(
+        `Kept ${copyId}, an unverified copy of ${sourceId} from an interrupted move`,
+      );
+      forgetPendingImport(copyId);
+      return "kept";
+    }
+    await removeCopy(copyId, reason);
+    return "removed";
+  }
+
   /**
    * Remove copies left by a move that stopped before verification, for example
    * because bb quit. A copy is kept when the original is gone or archived, or
@@ -353,27 +396,11 @@ export default async function plugin(bb: BbPluginApi) {
     for (const { copyId, sourceId, lastSequence } of pending) {
       if (moving.has(sourceId)) continue;
       try {
-        const [copy, source] = await Promise.all([
-          findThread(copyId),
-          findThread(sourceId),
-        ]);
-        if (copy === null) {
-          forgetPendingImport(copyId);
-          continue;
-        }
-        const unused =
-          (copy.status === "idle" || copy.status === "error") &&
-          (await newestSequence(copyId)) === lastSequence;
-        if (source === null || source.archivedAt !== null || !unused) {
-          bb.log.warn(
-            `Kept ${copyId}, an unverified copy of ${sourceId} from an interrupted move`,
-          );
-          forgetPendingImport(copyId);
-          continue;
-        }
-        await removeCopy(copyId, `The move of ${sourceId} was interrupted`);
-        bb.log.info(
-          `Removed ${copyId}, left by an interrupted move of ${sourceId}`,
+        await discardUnusedCopy(
+          copyId,
+          sourceId,
+          lastSequence,
+          `The move of ${sourceId} was interrupted`,
         );
       } catch (error) {
         bb.log.warn(
@@ -556,36 +583,47 @@ export default async function plugin(bb: BbPluginApi) {
       };
     }
 
+    const threadId = sourceThread.id;
+    const lastSequence = sourceArchive.events.at(-1)?.sequence ?? null;
+    async function rollback(message: string): Promise<never> {
+      const cleanup = await discardUnusedCopy(
+        plan.newThreadId,
+        threadId,
+        lastSequence,
+        message,
+        rewrittenArchive.events,
+      ).catch((error: unknown) => {
+        if (error instanceof experimental_PluginRpcRefusal) throw error;
+        throw new experimental_PluginRpcRefusal({
+          code: "conflict",
+          message: `${message} BB could not check copy ${plan.newThreadId} and will retry cleanup automatically. ${error instanceof Error ? error.message : String(error)}`,
+        });
+      });
+      const detail = {
+        kept: `BB kept copy ${plan.newThreadId} to protect its history. Check both threads before retrying.`,
+        removed: "The unused copy was removed. Retry once the original is idle.",
+        missing: "No copy was found. BB will check again for a late import.",
+      };
+      throw new experimental_PluginRpcRefusal({
+        code: "conflict",
+        message: `${message} ${detail[cleanup]}`,
+      });
+    }
+
     // ── Import verified archive into destination project ──
     db.prepare(
       `INSERT INTO pending_imports
          (copy_thread_id, source_thread_id, last_sequence, created_at)
        VALUES (?, ?, ?, ?)`,
-    ).run(
-      plan.newThreadId,
-      sourceThread.id,
-      sourceArchive.events.at(-1)?.sequence ?? null,
-      now,
-    );
+    ).run(plan.newThreadId, threadId, lastSequence, now);
     let importResult;
     try {
       importResult = await bb.sdk.threads.experimental_import({
         file: rewrittenBytes,
       });
     } catch (error) {
-      // bb may have saved the copy before the call failed. If it only appears
-      // later, or this lookup fails, removeAbandonedCopies deals with it.
-      const reason = `Import failed: ${error instanceof Error ? error.message : String(error)}`;
-      const copy = await findThread(plan.newThreadId).catch(() => {
-        throw new experimental_PluginRpcRefusal({
-          code: "conflict",
-          message: `${reason}. Could not check whether bb kept a copy (${plan.newThreadId}); if it did, it will be removed automatically and the original can continue.`,
-        });
-      });
-      if (copy !== null) await removeCopy(plan.newThreadId, reason);
-      toRpcRefusal(
-        error,
-        `Importing rewritten thread into "${targetProject.name}" failed; original thread was not modified.`,
+      return rollback(
+        `Import failed: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
 
@@ -602,7 +640,7 @@ export default async function plugin(bb: BbPluginApi) {
       gate3 = verifyImportedThread({
         plan,
         expectedEventCount: sourceArchive.events.length,
-        expectedLastSequence: sourceArchive.events.at(-1)?.sequence ?? null,
+        expectedLastSequence: lastSequence,
         expectedProviderId: sourceThread.providerId,
         expectedTitle: sourceThread.title,
         importResult,
@@ -612,19 +650,44 @@ export default async function plugin(bb: BbPluginApi) {
       });
     } catch (error) {
       const message = `Could not verify the imported thread: ${error instanceof Error ? error.message : String(error)}`;
-      await removeCopy(plan.newThreadId, message);
-      throw new experimental_PluginRpcRefusal({
-        code: "conflict",
-        message: `${message} (the copy was removed; the original was left untouched)`,
-      });
+      return rollback(message);
     }
     if (!gate3.passed) {
-      const message = formatFailedGate("post-import", gate3.checks);
-      await removeCopy(plan.newThreadId, message);
-      throw new experimental_PluginRpcRefusal({
-        code: "conflict",
-        message: `${message} (the copy was removed; the original was left untouched)`,
-      });
+      return rollback(formatFailedGate("post-import", gate3.checks));
+    }
+
+    // BB transfers session identity on import, but the old runtime can still
+    // own the writer. Confirm release before either archive or deletion.
+    async function ensureSourceSettled() {
+      const [original, tasks, sequence] = await Promise.all([
+        bb.sdk.threads.get({ threadId }),
+        bb.sdk.threads.experimental_backgroundTasks.list({ threadId }),
+        newestSequence(threadId),
+      ]);
+      if (
+        sequence !== lastSequence ||
+        (original.status !== "idle" && original.status !== "error") ||
+        (original.queuedMessageCount ?? 0) > 0 ||
+        tasks.backgroundTasks.some(
+          (task) => task.taskStatus === "running" || task.taskStatus === "pending",
+        )
+      ) {
+        throw new Error("The original changed or has pending work.");
+      }
+    }
+    try {
+      await ensureSourceSettled();
+      const stopped = await bb.sdk.threads.stop({ threadId });
+      if (
+        stopped.progress !== "complete" ||
+        (stopped.status !== "idle" && stopped.status !== "error")
+      ) {
+        throw new Error(`BB reported ${stopped.status} (${stopped.progress}).`);
+      }
+      await ensureSourceSettled();
+    } catch (error) {
+      const message = `Could not confirm session release for ${threadId}. ${error instanceof Error ? error.message : String(error)}`;
+      return rollback(message);
     }
 
     // From here the copy is good, so cleanup must never remove it.
