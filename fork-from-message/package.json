@@ -30,7 +30,10 @@
     "skills": []
   },
   "bbMarketplace": {
-    "category": "thread-management"
+    "category": "thread-management",
+    "screenshots": [
+      "./screenshots/fork.webp"
+    ]
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
