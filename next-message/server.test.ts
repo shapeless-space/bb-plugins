@@ -132,6 +132,33 @@ describe("next-message-logic", () => {
     expect(context).toHaveLength(2);
   });
 
+  it("keeps the decision in the middle of a long idle reply ahead of project habits", () => {
+    const question = "Should I export the vocals as WAV or FLAC?";
+    const reply = "a".repeat(1500) + question + "b".repeat(1500);
+    const turns = buildContextTurns({
+      turns: [{ role: "user", text: "Export lossless stems" }],
+      lastAssistantText: reply,
+      maxMessages: 8,
+    });
+    expect(turns.map((turn) => turn.text)).toEqual(["Export lossless stems", reply]);
+    const prompt = buildHarnessPrompt({ turns, count: 1, memory: "Usually asks to commit" });
+    expect(prompt).toContain("Usually asks to commit");
+    expect(prompt).toContain(question);
+    expect(prompt.indexOf("First suggestion:")).toBeGreaterThan(prompt.indexOf(question));
+    expect(prompt).toContain("takes priority over project habits");
+  });
+
+  it("reserves space for earlier messages within the overall context budget", () => {
+    const turns = buildContextTurns({
+      turns: Array.from({ length: 6 }, () => ({ role: "user" as const, text: "x".repeat(2000) })),
+      lastAssistantText: "y".repeat(9000),
+      maxMessages: 8,
+    });
+    expect(turns[0]?.role).toBe("user");
+    expect(turns.at(-1)?.text).toHaveLength(4800);
+    expect(turns.reduce((n, turn) => n + turn.text.length, 0)).toBe(8000);
+  });
+
   it("parses JSON arrays, fenced JSON, think blocks, and numbered lines", () => {
     expect(
       parseSuggestionsResponse(
