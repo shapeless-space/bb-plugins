@@ -8,3 +8,5 @@ plugins:
     path: ./next-message
   - name: audio-player
     path: ./audio-player
+  - name: fork-from-message
+    path: ./fork-from-message

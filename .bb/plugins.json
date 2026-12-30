@@ -14,6 +14,10 @@
     {
       "name": "audio-player",
       "source": "./audio-player"
+    },
+    {
+      "name": "fork-from-message",
+      "source": "./fork-from-message"
     }
   ]
 }
