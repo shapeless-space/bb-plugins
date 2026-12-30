@@ -2,8 +2,18 @@
   "name": "bb-plugin-audio-player",
   "version": "0.1.0",
   "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shapeless-space/bb-plugins.git",
+    "directory": "audio-player"
+  },
   "keywords": [
-    "bb-plugin"
+    "bb-plugin",
+    "audio",
+    "music",
+    "player",
+    "mp3"
   ],
   "engines": {
     "bb": ">=0.52",
@@ -21,6 +31,9 @@
       "skills"
     ],
     "host": "./host.ts"
+  },
+  "bbMarketplace": {
+    "category": "thread-content"
   },
   "dependencies": {
     "marked": "^18.4.5",
@@ -40,6 +53,5 @@
     "typecheck": "tsc --noEmit",
     "build": "bb plugin build",
     "test:browser": "node --experimental-strip-types --test playback.browser.mjs"
-  },
-  "license": "MIT"
+  }
 }
