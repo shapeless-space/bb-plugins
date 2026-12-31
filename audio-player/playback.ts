@@ -1,32 +1,18 @@
+import { createControls } from "./controls";
+
 // Keep one active native player per BB window. A virtualized row hands its
-// element to the floating controls before React removes the row.
+// element to the thread header before React removes the row.
 export function createPlayback() {
+  const docks = new Map<HTMLElement, string>();
   let active: ReturnType<typeof createTrack> | undefined;
 
   function createTrack(thread: string, message: string, file: string) {
     const url =
       "/api/v1/plugins/audio-player/http/stream?" +
       new URLSearchParams({ thread, file });
-    const box = document.createElement("div");
-    const title = document.createElement("div");
-    title.textContent = file.split("/").pop() || file;
-    title.style.cssText =
-      "font-size:13px;overflow-wrap:anywhere;margin-bottom:4px";
-    const audio = new Audio();
-    audio.controls = true;
-    audio.preload = "none";
-    audio.setAttribute("aria-label", title.textContent);
-    audio.style.cssText = "display:block;width:100%";
-    const alert = document.createElement("div");
-    alert.setAttribute("role", "alert");
-    alert.textContent = "Audio changed or unavailable. ";
-    const retry = document.createElement("button");
-    retry.textContent = "Reload audio";
-    alert.append(retry);
-    alert.hidden = true;
-    const close = document.createElement("button");
-    close.textContent = "Close player";
-    box.append(title, audio, alert, close);
+    const { box, audio, play, alert, retry, close } = createControls(
+      file.split("/").pop() || file,
+    );
     let request: AbortController | undefined;
     let floating = false;
 
@@ -35,14 +21,17 @@ export function createPlayback() {
       const controller = new AbortController();
       request = controller;
       alert.hidden = true;
+      play.disabled = true;
       audio.removeAttribute("src");
       audio.load();
       try {
         const res = await fetch(url + "&info=1", { signal: controller.signal });
         if (!res.ok) throw new Error();
         const { version } = await res.json();
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted) {
           audio.src = url + "&version=" + encodeURIComponent(version);
+          play.disabled = false;
+        }
       } catch {
         if (!controller.signal.aborted) alert.hidden = false;
       }
@@ -61,17 +50,30 @@ export function createPlayback() {
     function attach(slot: HTMLElement) {
       floating = false;
       close.hidden = true;
-      box.style.cssText = "";
+      delete box.dataset.position;
       slot.append(box);
       return () => {
         if (box.parentElement !== slot) return;
         if (active !== track || audio.ended) return dispose();
         floating = true;
-        close.hidden = false;
-        box.style.cssText =
-          "position:fixed;top:calc(env(safe-area-inset-top, 0px) + 8px);right:8px;width:min(360px,calc(100vw - 16px));box-sizing:border-box;padding:10px;border-radius:12px;background:Canvas;color:CanvasText;box-shadow:0 2px 16px #0004;z-index:1000";
-        document.body.append(box);
+        showControls();
       };
+    }
+
+    function showControls() {
+      close.hidden = false;
+      // Native browser panes can cover even high-z-index DOM overlays.
+      // Prefer the original thread, then another visible chat after navigation.
+      const visible = Array.from(docks).filter(
+        ([slot]) =>
+          slot.clientWidth > 0 &&
+          getComputedStyle(slot).visibility === "visible",
+      );
+      const dock =
+        visible.find(([, id]) => id === thread)?.[0] ?? visible[0]?.[0];
+      box.dataset.position = dock ? "dock" : "overlay";
+      const parent = dock ?? document.body;
+      if (box.parentElement !== parent) parent.append(box);
     }
 
     const track = {
@@ -79,6 +81,7 @@ export function createPlayback() {
       message,
       file,
       attach,
+      showControls,
       dispose,
       audio,
       get floating() {
@@ -106,6 +109,20 @@ export function createPlayback() {
   }
 
   return {
+    registerDock(slot: HTMLElement, thread: string) {
+      docks.set(slot, thread);
+      // BB can keep inactive panes mounted while switching tabs.
+      const observer = new ResizeObserver(() => {
+        if (active?.floating) active.showControls();
+      });
+      observer.observe(slot);
+      if (active?.floating) active.showControls();
+      return () => {
+        observer.disconnect();
+        docks.delete(slot);
+        if (active?.floating) active.showControls();
+      };
+    },
     mount(slot: HTMLElement, thread: string, message: string, file: string) {
       const existing =
         active?.floating &&

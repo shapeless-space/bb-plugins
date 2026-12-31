@@ -4,7 +4,7 @@ Audio Player lets you play audio files from a thread's workspace right in the ch
 
 - **Players in replies:** agents learn to add a player when they share an audio file, so new tracks are ready to play.
 - **Older replies:** choose **Show audio player** from a message's actions to turn its audio links into players.
-- **Playback that keeps going:** when the message scrolls out of view, a floating player continues from the same position. Starting another track pauses the previous one.
+- **Playback that keeps going:** when the message scrolls out of view, the controls move under the chat header and playback continues. Starting another track pauses the previous one.
 - **Seeking:** jump to any point in a track. Nothing downloads until you press play.
 
 ## Limits
