@@ -1,9 +1,11 @@
 import type { PluginSidebarThread as Thread } from "@get-bb/plugin-sdk/app";
 
-export const sections = ["Waiting", "Active", "Finished"] as const;
+export const sections = ["Waiting", "Finished", "Active"] as const;
 export type Section = (typeof sections)[number];
 export type View = { kind: "inbox" } | { kind: "archive"; projectId?: string };
-export type Row = { section: Section; count: number } | { thread: Thread };
+type Header = { section: Section; count: number; key: string };
+export type Row =
+  Header | (Header & { projectId: string; name: string }) | { thread: Thread };
 
 export function sectionFor(t: Thread): Section {
   if (
@@ -19,13 +21,29 @@ export function sectionFor(t: Thread): Section {
     t.runtimeStatus === "provisioning" ||
     t.status === "starting" ||
     t.status === "active" ||
-    t.status === "stopping" ||
-    t.activity.backgroundAgents ||
-    t.activity.backgroundCommands ||
-    t.activity.workflows
+    t.status === "stopping"
   )
     return "Active";
   return t.queuedWork === "waiting" ? "Waiting" : "Finished";
+}
+
+export function backgroundWork({
+  backgroundCommands,
+  backgroundAgents,
+  workflows,
+}: Thread["activity"]) {
+  const count = backgroundCommands + backgroundAgents + workflows;
+  if (!count) return null;
+  const describe = (n: number, unit: string) =>
+    n ? n + " " + unit + (n === 1 ? "" : "s") : "";
+  const detail = [
+    describe(backgroundCommands, "command"),
+    describe(backgroundAgents, "agent"),
+    describe(workflows, "workflow"),
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return { count, label: "Background: " + detail };
 }
 
 export function timestamp(t: Thread) {
@@ -37,12 +55,17 @@ export function timestamp(t: Thread) {
   );
 }
 
+const projectOrder = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: "base",
+});
+
 export function buildRows(
   threads: readonly Thread[],
   names: ReadonlyMap<string, string>,
   view: View,
   search: string,
-  collapsed: ReadonlySet<Section>,
+  collapsed: ReadonlySet<string>,
 ): Row[] {
   const query = search.trim().toLowerCase();
   const filtered = threads.filter((t) => {
@@ -67,12 +90,34 @@ export function buildRows(
   for (const section of sections) {
     const group = filtered.filter((t) => sectionFor(t) === section);
     if (!group.length) continue;
-    rows.push({ section, count: group.length });
+    rows.push({ section, key: section, count: group.length });
     if (collapsed.has(section)) continue;
-    group.sort(
-      (a, b) => Number(b.isPinned) - Number(a.isPinned) || recent(a, b),
-    );
-    for (const thread of group) rows.push({ thread });
+    const projects = new Map<string, Thread[]>();
+    for (const thread of group) {
+      const project = projects.get(thread.projectId);
+      if (project) project.push(thread);
+      else projects.set(thread.projectId, [thread]);
+    }
+    const ordered = [...projects.keys()].sort((a, b) => {
+      const left = names.get(a);
+      const right = names.get(b);
+      return (
+        Number(!left) - Number(!right) ||
+        projectOrder.compare(left ?? "", right ?? "") ||
+        a.localeCompare(b)
+      );
+    });
+    for (const projectId of ordered) {
+      const project = projects.get(projectId)!;
+      const key = section + ":" + projectId;
+      const name = names.get(projectId) || "Unknown project";
+      rows.push({ section, key, projectId, name, count: project.length });
+      if (collapsed.has(key)) continue;
+      project.sort(
+        (a, b) => Number(b.isPinned) - Number(a.isPinned) || recent(a, b),
+      );
+      for (const thread of project) rows.push({ thread });
+    }
   }
   return rows;
 }

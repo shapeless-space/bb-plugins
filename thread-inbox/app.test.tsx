@@ -53,7 +53,7 @@ const threads = [
   thread("Old", { isArchived: true, archivedAt: 90000 }),
   thread("Older", { projectId: "Music", isArchived: true, archivedAt: 80000 }),
 ];
-it("prioritises input and failures over running work; recognises background activity", () => {
+it("prioritises input and failures over running work", () => {
   for (const state of [
     { hasPendingInteraction: true },
     { queuedWork: "failed" },
@@ -68,39 +68,88 @@ it("prioritises input and failures over running work; recognises background acti
   expect(sectionFor(thread("t", { runtimeStatus: "provisioning" }))).toBe(
     "Active",
   );
-  expect(
-    sectionFor(
-      thread("t", {
-        activity: { ...threads[0].activity, backgroundAgents: 1 },
-      }),
-    ),
-  ).toBe("Active");
   expect(sectionFor(thread("t", { queuedWork: "waiting" }))).toBe("Waiting");
   expect(sectionFor(threads[0])).toBe("Finished");
   expect(age(0, 3600000)).toBe("1h");
 });
-it("sorts by state and then pin and status time, excluding hidden and archived threads", () => {
+it("groups by status then project and sorts pins before recent changes", () => {
   const rows = buildRows(
     [
       ...threads,
+      thread("Other project", {
+        projectId: "Music",
+        experimental_statusChangedAt: 90000,
+      }),
       thread("Pinned", { isPinned: true }),
       thread("Newer", { experimental_statusChangedAt: 80000 }),
     ],
-    new Map(),
+    new Map(projects.map((p) => [p.id, p.name])),
     { kind: "inbox" },
     "",
     new Set(),
   );
-  expect(rows.map((r) => ("thread" in r ? r.thread.id : r.section))).toEqual([
+  expect(
+    rows.map((r) =>
+      "thread" in r ? r.thread.id : "projectId" in r ? r.projectId : r.section,
+    ),
+  ).toEqual([
     "Waiting",
+    "HomeKit",
     "Confirm",
-    "Active",
-    "Bake",
     "Finished",
+    "HomeKit",
     "Pinned",
     "Newer",
     "Read logs",
+    "Music",
+    "Other project",
+    "Active",
+    "Music",
+    "Bake",
   ]);
+});
+it("uses display names, keeps duplicate names distinct and leaves archives newest first", () => {
+  const names = new Map([
+    ["a", "Zoom"],
+    ["b", "App 10"],
+    ["c", "app 2"],
+    ["d", "Zoom"],
+  ]);
+  const items = [
+    thread("Alpha", { projectId: "a" }),
+    thread("Delta", { projectId: "d" }),
+    thread("Alpha2", { projectId: "a" }),
+    thread("Ten", { projectId: "b" }),
+    thread("Two", { projectId: "c" }),
+    thread("Missing", { projectId: "missing" }),
+  ];
+  const rows = buildRows(items, names, { kind: "inbox" }, "", new Set());
+  expect(
+    rows.map((r) =>
+      "thread" in r ? r.thread.id : "projectId" in r ? r.projectId : r.section,
+    ),
+  ).toEqual([
+    "Finished",
+    "c",
+    "Two",
+    "b",
+    "Ten",
+    "a",
+    "Alpha",
+    "Alpha2",
+    "d",
+    "Delta",
+    "missing",
+    "Missing",
+  ]);
+  const archived = items.map((t, i) => ({
+    ...t,
+    isArchived: true,
+    archivedAt: i + 1,
+  }));
+  expect(
+    buildRows(archived, names, { kind: "archive" }, "", new Set()),
+  ).toEqual([...archived].reverse().map((thread) => ({ thread })));
 });
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function () {
@@ -111,7 +160,7 @@ beforeAll(() => {
   };
 });
 afterEach(() => vi.restoreAllMocks());
-async function mount(isCompactViewport = false) {
+async function mount(isCompactViewport = false, items = threads) {
   const app = await loadPluginApp(() => import("./app"));
   const scroll = document.createElement("div");
   Object.defineProperties(scroll, {
@@ -129,15 +178,29 @@ async function mount(isCompactViewport = false) {
       experimental_scrollElement: scroll,
     },
     {
-      sidebarThreads: { projects, threads },
+      sidebarThreads: { projects, threads: items },
     },
   );
   return { slot, onNavigate, app };
 }
-it("shows threads without project headers, collapses groups and searches by project", async () => {
+it("collapses projects independently per status and searches by project", async () => {
   const { slot } = await mount();
   try {
-    expect(slot.queryByText("HomeKit")).toBeNull();
+    const group = await slot.findByRole("button", {
+      name: "HomeKit, Finished, 1 thread",
+    });
+    expect(slot.getAllByText("HomeKit")).toHaveLength(2);
+    fireEvent.click(group);
+    expect(group.getAttribute("aria-expanded")).toBe("false");
+    expect(slot.queryByTitle(/Read logs/)).toBeNull();
+    expect(slot.getByTitle(/Confirm/)).toBeTruthy();
+    fireEvent.click(slot.getByText("Finished"));
+    fireEvent.click(slot.getByText("Finished"));
+    expect(slot.queryByTitle(/Read logs/)).toBeNull();
+    fireEvent.click(
+      slot.getByRole("button", { name: "HomeKit, Finished, 1 thread" }),
+    );
+    expect(slot.getByTitle(/Read logs/)).toBeTruthy();
     expect(slot.queryByTitle(/Hidden|Old/)).toBeNull();
     await slot.findByTitle(/Bake/);
     fireEvent.click(slot.getByText("Active"));
@@ -148,6 +211,8 @@ it("shows threads without project headers, collapses groups and searches by proj
       target: { value: "muSIc" },
     });
     expect(slot.queryByTitle(/Read logs/)).toBeNull();
+    expect(slot.queryByText("HomeKit")).toBeNull();
+    expect(slot.getByText("Music")).toBeTruthy();
     expect(slot.getByTitle(/Bake/).getAttribute("href")).toBe("/threads/Bake");
   } finally {
     slot.lifecycle.unmount();
@@ -189,8 +254,8 @@ it("switches between one project archive, all archives, and the inbox", async ()
   }
 });
 
-it("offers visible rows to Project Badges, including late loads, and releases old targets", async () => {
-  const { slot } = await mount();
+it("mounts badges once per visible project header and never on thread or archive rows", async () => {
+  const { slot } = await mount(true, [...threads, thread("Another")]);
   const targets = new Map<HTMLSpanElement, string>();
   function attach(event: Event) {
     const { element, projectId, projectName } = (event as CustomEvent).detail;
@@ -204,19 +269,25 @@ it("offers visible rows to Project Badges, including late loads, and releases ol
   document.addEventListener("project-badges:unmount", detach);
   try {
     const link = await slot.findByTitle(/Bake/);
-    const host = link.querySelector<HTMLSpanElement>("span.empty\\:hidden")!;
+    expect(link.querySelector("span.empty\\:hidden")).toBeNull();
+    const group = slot.getByRole("button", { name: "Music, Active, 1 thread" });
+    const host = group.querySelector<HTMLSpanElement>("span.empty\\:hidden")!;
+    expect(group.querySelector(".lucide-folder-closed")).toBeTruthy();
+    expect(
+      slot.getByRole("button", { name: "HomeKit, Finished, 2 threads" }),
+    ).toBeTruthy();
     expect(host.childNodes.length).toBe(0);
     document.dispatchEvent(new Event("project-badges:ready"));
     expect(targets.size).toBe(3);
     expect(targets.get(host)).toBe("Music");
     expect(host.textContent).toBe("Mu");
-    expect(host.nextElementSibling?.classList.contains("truncate")).toBe(true);
+    expect(group.textContent).toMatch(/^MuMusic/);
     fireEvent.click(slot.getByText("Active"));
     expect(targets.has(host)).toBe(false);
     fireEvent.click(slot.getByText("Projects"));
     fireEvent.click(slot.getByLabelText("Archive for HomeKit"));
     await slot.findByTitle(/HomeKit · Old/);
-    expect([...targets.values()]).toEqual(["HomeKit"]);
+    expect(targets.size).toBe(0);
   } finally {
     slot.lifecycle.unmount();
     document.dispatchEvent(new Event("project-badges:ready"));
@@ -288,6 +359,62 @@ it("changes the footer target with the archive and restores it on return", async
       focusPrompt: true,
     });
     expect(onNavigate).toHaveBeenCalledTimes(2);
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
+
+it.each(["backgroundCommands", "backgroundAgents", "workflows"] as const)(
+  "keeps %s separate from agent status",
+  (kind) => {
+    const activity = { ...threads[0].activity, [kind]: 2 };
+    expect(sectionFor(thread("idle", { activity }))).toBe("Finished");
+    expect(
+      sectionFor(
+        thread("running", {
+          activity,
+          status: "active",
+          runtimeStatus: "active",
+        }),
+      ),
+    ).toBe("Active");
+    expect(
+      sectionFor(thread("input", { activity, hasPendingInteraction: true })),
+    ).toBe("Waiting");
+    expect(
+      sectionFor(thread("queued", { activity, queuedWork: "waiting" })),
+    ).toBe("Waiting");
+  },
+);
+it("shows a finished agent and independent task counts even on compact rows", async () => {
+  const { slot } = await mount(true, [
+    thread("Download", {
+      indicator: "background-command",
+      activity: { ...threads[0].activity, backgroundCommands: 2 },
+    }),
+    thread("Parallel", {
+      status: "active",
+      runtimeStatus: "active",
+      indicator: "runtime",
+      activity: { ...threads[0].activity, backgroundAgents: 1, workflows: 2 },
+    }),
+    thread("Plain"),
+  ]);
+  try {
+    const row = await slot.findByTitle(/Download · Agent finished/);
+    const badge = slot.getByRole("img", { name: "Background: 2 commands" });
+    expect(badge.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+    expect(badge.textContent).toBe("2");
+    expect(row.querySelector('[aria-label="Agent finished"]')).toBeTruthy();
+    expect(slot.getByTitle("Background: 2 commands").closest("a")).toBe(row);
+    expect(
+      slot.getByTitle("Background: 1 agent, 2 workflows").textContent,
+    ).toBe("3");
+    expect(
+      slot.getByTitle(/Plain/).querySelector('[title^="Background:"]'),
+    ).toBeNull();
+    expect(slot.getByRole("button", { name: "Finished 2" })).toBeTruthy();
+    expect(slot.getByRole("button", { name: "Active 1" })).toBeTruthy();
   } finally {
     slot.lifecycle.unmount();
   }
