@@ -175,6 +175,7 @@ async function mount(
     string,
     { label: string; ariaKeyshortcuts: string }
   >,
+  sidebarProjects = projects,
 ) {
   const app = await loadPluginApp(() => import("./app"));
   const scroll = document.createElement("div");
@@ -194,7 +195,7 @@ async function mount(
   const slot = renderSlot(registration, props, {
     sidebarShortcuts,
     sidebarThreads: {
-      projects,
+      projects: sidebarProjects,
       threads: items,
       experimental_archived: archivePage,
     },
@@ -638,13 +639,23 @@ it("scopes archive search to the chosen project and cancels pending page request
 // jsdom doesn't calculate layout or apply pointer media queries. Use Chrome
 // with the compiled plugin CSS and the same SDK-rendered markup as above.
 if (process.env.INBOX_BROWSER_TESTS) {
-  async function layout(width: number, height: number, touch: boolean) {
+  const projectName = "sample-audio-tools";
+  async function layout(
+    width: number,
+    height: number,
+    touch: boolean,
+    name = projectName,
+  ) {
     const { chromium } = await import("playwright-core");
     const browser = await chromium.launch({ channel: "chrome" });
     onTestFinished(() => browser.close());
-    const { slot } = await mount(width < 740, threads, null, {
-      Bake: { label: "⌘1", ariaKeyshortcuts: "Meta+1" },
-    });
+    const { slot } = await mount(
+      width < 740,
+      threads,
+      null,
+      { Bake: { label: "⌘1", ariaKeyshortcuts: "Meta+1" } },
+      projects.map((p) => (p.id === "Music" ? { ...p, name } : p)),
+    );
     try {
       await slot.findByTitle(/Bake/);
       const page = await browser.newPage({
@@ -654,7 +665,7 @@ if (process.env.INBOX_BROWSER_TESTS) {
       await page.setContent(`<style>@layer base {
         :root { --spacing: 4px }
         * { box-sizing: border-box; border: 0 solid; }
-        body,button { margin:0; padding:0; }
+        body,button { margin:0; padding:0; font-family:system-ui,sans-serif; }
         main { width:260px; height:100vh; overflow:auto; }
       }</style><main data-bb-plugin="thread-inbox">${slot.container.innerHTML}</main>`);
       await page.addStyleTag({ path: "dist/app.css" });
@@ -663,6 +674,51 @@ if (process.env.INBOX_BROWSER_TESTS) {
       slot.lifecycle.unmount();
     }
   }
+  it("separates the final thread from the sticky toolbar at the scroll limit", async () => {
+    const page = await layout(440, 380, true);
+    const main = page.locator("main");
+    const controls = page.locator("nav > div");
+    const top = (await controls.boundingBox())!.y;
+    await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    expect(await main.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    const last = (await page
+      .locator('[data-sidebar-thread-id="Bake"]')
+      .boundingBox())!;
+    expect((await controls.boundingBox())!.y).toBe(top);
+    expect(top - last.y - last.height).toBeGreaterThanOrEqual(8);
+  });
+  it("fits a long project name on large phones without crowding narrow drawers", async () => {
+    const page = await layout(440, 956, true);
+    const main = page.locator("main");
+    const label = page
+      .getByLabel("New thread in " + projectName)
+      .getByText(projectName);
+    for (const width of [299, 274, 214]) {
+      await main.evaluate((el, w) => (el.style.width = w + "px"), width);
+      expect(await main.evaluate((el) => el.scrollWidth)).toBe(width);
+      for (const button of await page.locator("nav button").all()) {
+        expect((await button.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+      }
+      if (width >= 274) {
+        expect(
+          await label.evaluate((el) => el.scrollWidth <= el.clientWidth),
+        ).toBe(true);
+      } else {
+        expect(
+          await label.evaluate((el) => getComputedStyle(el).textOverflow),
+        ).toBe("ellipsis");
+      }
+    }
+  });
+  it("uses the extra width of a large desktop sidebar for the project name", async () => {
+    const name = "sample-audio-production";
+    const page = await layout(1280, 800, false, name);
+    await page.locator("main").evaluate((el) => (el.style.width = "480px"));
+    const label = page.getByLabel("New thread in " + name).getByText(name);
+    expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+  });
   it("keeps shortcut labels visible and clear of the desktop menu on hover and focus", async () => {
     const page = await layout(1280, 800, false);
     const link = page.locator('[data-sidebar-thread-id="Bake"]');

@@ -286,7 +286,9 @@ function Sidebar({
       ? 30
       : 36;
   const headerHeight = compact ? 44 : 36;
-  const barHeight = compact ? 60 : 56;
+  // Reserve the gap both at the end of the list and when revealing a thread.
+  const barGap = 8;
+  const barHeight = (compact ? 60 : 56) + barGap;
   const projectId = (archived && view.projectId) || activeProjectId;
   const project = projectId ? names.get(projectId) : undefined;
   const list = useVirtualizer({
@@ -371,7 +373,7 @@ function Sidebar({
     ? "flex size-11 shrink-0 items-center justify-center rounded-md hover:bg-muted"
     : "flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-muted";
   const shortcut =
-    "flex h-full min-w-11 flex-1 flex-col items-center justify-center gap-px rounded-lg text-[10.5px] text-muted-foreground hover:bg-muted hover:text-foreground";
+    "flex h-full min-w-11 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg text-[10.5px] leading-[14px] text-muted-foreground hover:bg-muted hover:text-foreground";
   return (
     <div className="flex min-h-full shrink-0 flex-col text-sm">
       <div className="mx-2">
@@ -534,7 +536,7 @@ function Sidebar({
           keep 44px targets without changing the reserved scroll height. */}
       <nav
         aria-label="Inbox shortcuts"
-        style={{ height: barHeight }}
+        style={{ height: barHeight, paddingTop: barGap }}
         className={
           "sticky bottom-0 z-10 mt-auto shrink-0 bg-sidebar px-1.5 pb-2 " +
           (compact ? "" : "any-pointer-coarse:pb-1")
@@ -561,7 +563,10 @@ function Sidebar({
             Projects
           </button>
           <button
-            className="flex h-full w-[31%] min-w-14 shrink flex-col items-center justify-center rounded-lg bg-blue-200 px-1 text-[13px] text-blue-950 hover:bg-blue-300"
+            className={
+              "flex h-full min-w-14 shrink flex-col items-center justify-center gap-0.5 rounded-lg bg-blue-200 px-1 text-[13px] leading-[18px] text-blue-950 hover:bg-blue-300 " +
+              (project ? "w-[clamp(31%,112px,42%)]" : "w-[31%]")
+            }
             aria-label={project ? "New thread in " + project : "New thread"}
             title={project ? "New thread in " + project : "New thread"}
             onClick={() => {
@@ -577,7 +582,9 @@ function Sidebar({
               New
             </span>
             {project && (
-              <span className="max-w-full truncate text-[10px]">{project}</span>
+              <span className="max-w-full truncate text-[10px] leading-[14px]">
+                {project}
+              </span>
             )}
           </button>
         </div>
