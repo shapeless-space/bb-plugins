@@ -4,11 +4,11 @@ A BB sidebar for following work across projects. Pick **Thread Inbox** in **Sett
 
 - **Waiting** includes questions, approvals, failures, pending starts, unavailable hosts and queued work on idle threads.
 - **Finished** holds the remaining idle threads. A finished turn can still need review.
-- **Active** includes starting, running and stopping agent turns and provisioning.
+- **Active** includes starting, running and stopping agent turns and provisioning. A blue activity icon marks a running agent.
 
 The number beside the **layers icon** counts running background commands, agents and workflows. Hover over the count for a breakdown. An idle agent can appear under Finished while a download continues.
 
-Each status lists projects A–Z. Select a project heading to collapse it in that section only. Each project’s pinned threads come first, followed by its most recent status changes. Archives stay newest first. Hover a title to see its project. Search by title or project. Select a status heading to collapse or expand the whole section. The ellipsis and context menu open BB’s thread actions.
+Each status lists projects A–Z. Select a project heading to collapse it in that section only. Each project’s pinned threads come first, followed by its most recent status changes. Archives stay newest first. Hover a title to see its project. Search by title or project. Select a status heading to collapse or expand the whole section. On desktop, hover over a thread or focus it with Tab to reveal its actions (…) in place of the time. When you hold the shortcut modifier, the thread number stays visible beside the menu. On touchscreens, the menu stays visible. You can also right-click a thread to open BB’s context menu.
 
 ## Project badges
 
@@ -31,4 +31,4 @@ Thread Inbox uses BB’s live data. Selecting a thread or project closes the pho
 
 ## Development
 
-From the repository root run `./install-plugins.sh thread-inbox`. Inside this directory run `npm test`, `npm run typecheck` and `bb plugin build`.
+From the repository root run `./install-plugins.sh thread-inbox`. Inside this directory run `npm test`, `npm run typecheck` and `bb plugin build`. With Google Chrome installed, `npm run test:browser` builds the plugin and runs the suite with additional checks for shortcut visibility and touch target sizes.

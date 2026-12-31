@@ -2,7 +2,7 @@
 import { createElement } from "react";
 import { act, fireEvent, waitFor } from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
-import { it, expect, vi, afterEach, beforeAll } from "vitest";
+import { it, expect, vi, afterEach, beforeAll, onTestFinished } from "vitest";
 import { sectionFor, buildRows, age } from "./model";
 import type {
   PluginSidebarThread as Thread,
@@ -171,6 +171,10 @@ async function mount(
   isCompactViewport = false,
   items = threads,
   archivePage: PluginSidebarThreadsState["experimental_archived"] = null,
+  sidebarShortcuts?: Record<
+    string,
+    { label: string; ariaKeyshortcuts: string }
+  >,
 ) {
   const app = await loadPluginApp(() => import("./app"));
   const scroll = document.createElement("div");
@@ -188,6 +192,7 @@ async function mount(
   };
   const registration = app.threadLists[0];
   const slot = renderSlot(registration, props, {
+    sidebarShortcuts,
     sidebarThreads: {
       projects,
       threads: items,
@@ -465,6 +470,53 @@ it.each(["backgroundCommands", "backgroundAgents", "workflows"] as const)(
     ).toBe("Waiting");
   },
 );
+it("uses the activity icon only for running agents", async () => {
+  const { slot } = await mount(false, [
+    ...threads,
+    thread("Offline", {
+      status: "active",
+      runtimeStatus: "waiting-for-host",
+      indicator: "runtime",
+    }),
+    thread("Failed", { status: "error", indicator: "runtime" }),
+  ]);
+  try {
+    const running = await slot.findByTitle(/Bake/);
+    expect(running.querySelector(".lucide-activity")).toBeTruthy();
+    expect(
+      slot.getByTitle(/Failed ·/).querySelector('[aria-label="Failed"]'),
+    ).toBeTruthy();
+    for (const name of [/Confirm/, /Offline/, /Read logs/]) {
+      expect(
+        slot.getByTitle(name).querySelector(".lucide-activity"),
+      ).toBeNull();
+    }
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
+it("jumps past the preceding status gap after a section collapses", async () => {
+  const { slot, scroll } = await mount(true, [
+    ...threads,
+    ...Array.from({ length: 30 }, (_, i) =>
+      thread("Job " + i, {
+        status: "active",
+        runtimeStatus: "active",
+        indicator: "runtime",
+      }),
+    ),
+  ]);
+  try {
+    Object.defineProperty(scroll, "scrollHeight", { value: 2200 });
+    fireEvent.click(slot.getByText("Waiting"));
+    fireEvent.click(slot.getByText("Jump"));
+    fireEvent.click(slot.getByLabelText("Jump to Active"));
+    // Header, collapsed Waiting, three Finished rows and the gap before Finished.
+    expect(scroll.scrollTop).toBe(44 + 4 * 44 + 7);
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
 it("shows a finished agent and independent task counts even on compact rows", async () => {
   const { slot } = await mount(true, [
     thread("Download", {
@@ -485,6 +537,9 @@ it("shows a finished agent and independent task counts even on compact rows", as
     expect(badge.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
     expect(badge.textContent).toBe("2");
     expect(row.querySelector('[aria-label="Agent finished"]')).toBeTruthy();
+    expect(
+      slot.getByTitle(/Parallel/).querySelector(".lucide-activity"),
+    ).toBeTruthy();
     expect(slot.getByTitle("Background: 2 commands").closest("a")).toBe(row);
     expect(
       slot.getByTitle("Background: 1 agent, 2 workflows").textContent,
@@ -579,3 +634,74 @@ it("scopes archive search to the chosen project and cancels pending page request
     vi.useRealTimers();
   }
 });
+
+// jsdom doesn't calculate layout or apply pointer media queries. Use Chrome
+// with the compiled plugin CSS and the same SDK-rendered markup as above.
+if (process.env.INBOX_BROWSER_TESTS) {
+  async function layout(width: number, height: number, touch: boolean) {
+    const { chromium } = await import("playwright-core");
+    const browser = await chromium.launch({ channel: "chrome" });
+    onTestFinished(() => browser.close());
+    const { slot } = await mount(width < 740, threads, null, {
+      Bake: { label: "⌘1", ariaKeyshortcuts: "Meta+1" },
+    });
+    try {
+      await slot.findByTitle(/Bake/);
+      const page = await browser.newPage({
+        viewport: { width, height },
+        hasTouch: touch,
+      });
+      await page.setContent(`<style>@layer base {
+        :root { --spacing: 4px }
+        * { box-sizing: border-box; border: 0 solid; }
+        body,button { margin:0; padding:0; }
+        main { width:260px; height:100vh; overflow:auto; }
+      }</style><main data-bb-plugin="thread-inbox">${slot.container.innerHTML}</main>`);
+      await page.addStyleTag({ path: "dist/app.css" });
+      return page;
+    } finally {
+      slot.lifecycle.unmount();
+    }
+  }
+  it("keeps shortcut labels visible and clear of the desktop menu on hover and focus", async () => {
+    const page = await layout(1280, 800, false);
+    const link = page.locator('[data-sidebar-thread-id="Bake"]');
+    const hint = link.getByText("⌘1");
+    const menu = page.getByLabel("Actions for Bake");
+    async function checkShortcut() {
+      expect(await hint.isVisible()).toBe(true);
+      const box = (await hint.boundingBox())!;
+      expect(await menu.evaluate((el) => getComputedStyle(el).opacity)).toBe(
+        "1",
+      );
+      expect((await menu.boundingBox())!.x).toBeGreaterThanOrEqual(
+        box.x + box.width,
+      );
+    }
+    expect(await link.getAttribute("aria-keyshortcuts")).toBe("Meta+1");
+    await link.hover();
+    await checkShortcut();
+    await page.mouse.move(500, 0);
+    await link.focus();
+    await checkShortcut();
+    await menu.focus();
+    await checkShortcut();
+  });
+  it.each([
+    [956, 440],
+    [768, 1024],
+    [390, 844],
+  ])(
+    "keeps every toolbar target at least 44px on touch at %i × %i",
+    async (width, height) => {
+      const page = await layout(width, height, true);
+      const buttons = page.locator("nav button");
+      expect(await buttons.count()).toBe(4);
+      for (const button of await buttons.all()) {
+        const box = (await button.boundingBox())!;
+        expect(box.width).toBeGreaterThanOrEqual(44);
+        expect(box.height).toBeGreaterThanOrEqual(44);
+      }
+    },
+  );
+}
