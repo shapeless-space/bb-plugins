@@ -1,6 +1,8 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useLayoutEffect, useEffect, useMemo, useRef } from "react";
 import {
   definePluginApp,
+  useBbNavigate,
+  experimental_usePluginId,
   experimental_useSidebarThreads as useThreads,
   type PluginThreadListProps,
   type PluginSidebarThread as Thread,
@@ -16,21 +18,22 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
-  ChevronDown,
+  ChevronsUpDown,
   ChevronRight,
   Ellipsis,
   Pin,
   ArrowLeft,
-  FolderClosed,
+  Folder,
+  Inbox,
+  SlidersHorizontal,
+  MessageCirclePlus,
+  Archive,
   Search,
-  X,
   CircleCheck,
-  Clock3,
-  Activity,
   CircleAlert,
   Layers,
 } from "lucide-react";
-import { Projects } from "./projects";
+import { InboxSheet, type Panel, type Density } from "./projects";
 import {
   age,
   backgroundWork,
@@ -38,66 +41,23 @@ import {
   sectionFor,
   timestamp,
   type View,
+  type Section,
 } from "./model";
 
-const icons = { Waiting: Clock3, Active: Activity, Finished: CircleCheck };
-const colors = {
-  Waiting: "text-amber-600 dark:text-amber-400",
-  Active: "text-blue-600 dark:text-blue-400",
-  Finished: "text-emerald-600 dark:text-emerald-400",
-};
-const tool =
-  "flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground";
-
-// Project Badges owns the portal and its live style subscription. Re-announce
-// mounted project headings if it loads after the inbox or reloads while the list is open.
-function ProjectBadge({
-  projectId,
-  projectName,
-}: {
-  projectId: string;
-  projectName: string;
-}) {
-  const ref = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const doc = element.ownerDocument;
-    const detail = { element, projectId, projectName };
-    function mount() {
-      doc.dispatchEvent(new CustomEvent("project-badges:mount", { detail }));
-    }
-    doc.addEventListener("project-badges:ready", mount);
-    mount();
-    return () => {
-      doc.removeEventListener("project-badges:ready", mount);
-      doc.dispatchEvent(new CustomEvent("project-badges:unmount", { detail }));
-    };
-  }, [projectId, projectName]);
-  return (
-    <>
-      <span
-        ref={ref}
-        aria-hidden="true"
-        className="peer inline-flex shrink-0 items-center empty:hidden"
-      />
-      <FolderClosed
-        size={16}
-        aria-hidden="true"
-        className="hidden shrink-0 peer-empty:block"
-      />
-    </>
-  );
-}
+import { ProjectBadge, icons, colors } from "./headers";
 
 function ThreadRow({
   thread: t,
+  compact,
+  density,
   active,
   project,
   now,
   onNavigate,
 }: {
   thread: Thread;
+  compact: boolean;
+  density: Density;
   active: boolean;
   project: string;
   now: number;
@@ -126,6 +86,9 @@ function ThreadRow({
     .join(" · ");
   return (
     <div
+      style={{
+        fontSize: (compact ? 14 : 13) + (density === "Comfortable" ? 1 : 0),
+      }}
       className={
         "group flex h-full items-center rounded-md " +
         (active ? "bg-muted font-medium" : "hover:bg-muted/70")
@@ -141,7 +104,7 @@ function ThreadRow({
           title={label}
           className={
             "flex h-full min-w-0 flex-1 items-center gap-1.5 " +
-            (t.isArchived ? "pl-2 " : "pl-6 ") +
+            (t.isArchived ? "pl-2 " : "pl-5 ") +
             (t.isUnread ? "font-semibold" : "")
           }
           onClick={(e) => {
@@ -179,7 +142,14 @@ function ThreadRow({
             )}
           </span>
           {t.isPinned && <Pin size={12} className="shrink-0" />}
-          <span className="min-w-0 flex-1 truncate">
+          <span
+            className={
+              "min-w-0 flex-1 " +
+              (compact
+                ? "line-clamp-2 leading-[18px] [&>span]:whitespace-normal!"
+                : "truncate")
+            }
+          >
             <ThreadTitle threadId={t.id} />
           </span>
           {background && (
@@ -206,7 +176,8 @@ function ThreadRow({
             aria-label={"Actions for " + t.displayTitle}
             className={
               (props.className ?? "") +
-              " flex h-full w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+              " flex h-full shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground " +
+              (compact ? "w-11" : "w-7")
             }
           >
             <Ellipsis size={15} />
@@ -217,22 +188,37 @@ function ThreadRow({
   );
 }
 const inbox: View = { kind: "inbox" };
-type ComposeTarget = { projectId: string | null; closeDrawer?: () => void };
-type Footer = { target?: ComposeTarget };
 const activeOnly = ["active"] as const,
   withArchive = ["active", "archived"] as const;
 function Sidebar({
-  footer,
   activeThreadId,
   activeProjectId,
-  isCompactViewport,
+  isCompactViewport: compact,
   onNavigate,
   experimental_scrollElement: scroll,
-}: PluginThreadListProps & { footer: Footer }) {
+}: PluginThreadListProps) {
   const [view, setView] = useState<View>(inbox);
-  const [picker, open] = useState(false);
-  const [query, search] = useState<string | null>(null);
+  const [panel, open] = useState<Panel | null>(null);
   const [collapsed, collapse] = useState(new Set<string>());
+  const navigate = useBbNavigate();
+  const densityKey = experimental_usePluginId() + ":row-density";
+  const [density, setDensity] = useState<Density>(() => {
+    try {
+      if (window.localStorage.getItem(densityKey) === "Comfortable")
+        return "Comfortable";
+    } catch {
+      /* Storage is optional. */
+    }
+    return "Compact";
+  });
+  function chooseDensity(next: Density) {
+    setDensity(next);
+    try {
+      window.localStorage.setItem(densityKey, next);
+    } catch {
+      /* Keep the in-memory preference. */
+    }
+  }
   const [now, tick] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => tick(Date.now()), 60000);
@@ -245,28 +231,28 @@ function Sidebar({
     status,
     experimental_archived: page,
   } = useThreads({
-    experimental_lifecycles: archived ? withArchive : activeOnly,
+    experimental_lifecycles:
+      archived || panel === "Archive" ? withArchive : activeOnly,
   });
   const names = useMemo(
     () => new Map(projects.map((p) => [p.id, p.name])),
     [projects],
   );
   const rows = useMemo(
-    () => buildRows(threads, names, view, query ?? "", collapsed),
-    [threads, names, view, query, collapsed],
+    () => buildRows(threads, names, view, "", collapsed),
+    [threads, names, view, collapsed],
   );
-  const compact = isCompactViewport;
-  const height = compact ? 48 : 36;
-  // Footer actions have their own navigation context. Only the mounted list
-  // knows the archive selection and how to dismiss the phone drawer.
+  const height = compact
+    ? density === "Compact"
+      ? 44
+      : 50
+    : density === "Compact"
+      ? 30
+      : 36;
+  const headerHeight = compact ? 44 : 36;
+  const barHeight = compact ? 60 : 56;
   const projectId = (archived && view.projectId) || activeProjectId;
-  useEffect(() => {
-    const target = { projectId, closeDrawer: compact ? onNavigate : undefined };
-    footer.target = target;
-    return () => {
-      if (footer.target === target) delete footer.target;
-    };
-  }, [footer, projectId, compact, onNavigate]);
+  const project = projectId ? names.get(projectId) : undefined;
   const list = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scroll,
@@ -276,9 +262,47 @@ function Sidebar({
       return "thread" in r ? r.thread.id : r.key;
     },
     overscan: 8,
-    scrollMargin: height,
+    scrollMargin: headerHeight,
+    scrollPaddingEnd: barHeight,
   });
+  useLayoutEffect(() => {
+    list.measure();
+  }, [height, list]);
+  const returnTop = useRef(0);
   const previous = useRef<string | null>(null);
+  const pending = useRef<Section | number | null>(null);
+  function change(next: View) {
+    if (!archived && next.kind === "archive")
+      returnTop.current = scroll.scrollTop;
+    pending.current = next.kind === "archive" ? 0 : returnTop.current;
+    open(null);
+    setView(next);
+  }
+  function jump(section: Section) {
+    collapse(
+      (prev) =>
+        new Set(
+          [...prev].filter(
+            (k) => k !== section && !k.startsWith(section + ":"),
+          ),
+        ),
+    );
+    pending.current = section;
+    open(null);
+  }
+  useLayoutEffect(() => {
+    const target = pending.current;
+    if (target === null) return;
+    pending.current = null;
+    // Explicit navigation takes priority if it also reveals the active thread.
+    previous.current = activeThreadId;
+    if (typeof target === "number") {
+      scroll.scrollTop = target;
+      return;
+    }
+    const index = rows.findIndex((r) => "section" in r && r.key === target);
+    if (index >= 0) scroll.scrollTop = headerHeight + index * height;
+  }, [rows, scroll, height, headerHeight, view, activeThreadId]);
   useEffect(() => {
     if (!activeThreadId) {
       previous.current = null;
@@ -292,12 +316,6 @@ function Sidebar({
     previous.current = activeThreadId;
     list.scrollToIndex(index, { align: "auto" });
   }, [activeThreadId, rows, list]);
-  function change(next: View) {
-    setView(next);
-    open(false);
-    search(null);
-    scroll.scrollTop = 0;
-  }
   function toggle(key: string) {
     collapse((prev) => {
       const next = new Set(prev);
@@ -305,208 +323,237 @@ function Sidebar({
       return next;
     });
   }
-  const loading = status === "loading" || page?.status === "loading";
-  const error = status === "error" || page?.status === "error";
+  const loading =
+    status === "loading" || (archived && page?.status === "loading");
+  const error = status === "error" || (archived && page?.status === "error");
   const title = archived && view.projectId ? names.get(view.projectId) : null;
+  const control = compact
+    ? "flex size-11 shrink-0 items-center justify-center rounded-md hover:bg-muted"
+    : "flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-muted";
+  const shortcut =
+    "flex min-h-11 min-w-11 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground";
   return (
-    <div className="mx-2 text-sm">
-      <div className="flex items-center gap-1" style={{ height }}>
-        {archived && (
-          <button
-            className={tool}
-            aria-label="Back to inbox"
-            onClick={() => change(inbox)}
-          >
-            <ArrowLeft size={16} />
-          </button>
-        )}
-        {query === null ? (
-          <>
-            <button
-              className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-2 font-medium hover:bg-muted"
-              aria-haspopup="dialog"
-              onClick={() => open(true)}
-            >
-              <FolderClosed
-                size={15}
-                className="shrink-0 text-muted-foreground"
-              />
-              <span className="truncate">
-                {archived
-                  ? title
-                    ? title + " archive"
-                    : "All archives"
-                  : "Projects"}
-              </span>
-              <ChevronDown size={13} />
-            </button>
-            <button
-              className={tool}
-              aria-label="Search threads"
-              onClick={() => search("")}
-            >
-              <Search size={16} />
-            </button>
-          </>
-        ) : (
-          <>
-            <input
-              autoFocus
-              type="search"
-              value={query}
-              placeholder={
-                archived ? "Search loaded archive…" : "Thread or project…"
-              }
-              aria-label="Filter threads"
-              className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2"
-              onKeyDown={(e) => {
-                if (e.key === "Escape") search(null);
-              }}
-              onChange={(e) => {
-                search(e.target.value);
-                scroll.scrollTop = 0;
-              }}
-            />
-            <button
-              className={tool}
-              onClick={() => search(null)}
-              aria-label="Close search"
-            >
-              <X size={15} />
-            </button>
-          </>
-        )}
-      </div>
-      {picker && (
-        <Projects
-          projects={projects}
-          current={activeProjectId}
-          close={() => open(false)}
-          archive={(projectId) => change({ kind: "archive", projectId })}
-          navigate={onNavigate}
-        />
-      )}
-      <div className="relative" style={{ height: list.getTotalSize() }}>
-        {list.getVirtualItems().map((item) => {
-          const row = rows[item.index];
-          const project = "projectId" in row ? row : null;
-          const Icon = "section" in row ? icons[row.section] : null;
-          return (
-            <div
-              key={item.key}
-              className="absolute inset-x-0 top-0 py-px"
-              style={{
-                height: item.size,
-                transform: "translateY(" + (item.start - height) + "px)",
-              }}
-            >
-              {"section" in row ? (
-                <button
-                  aria-expanded={!collapsed.has(row.key)}
-                  aria-label={
-                    project
-                      ? project.name +
-                        ", " +
-                        row.section +
-                        ", " +
-                        row.count +
-                        (row.count === 1 ? " thread" : " threads")
-                      : undefined
-                  }
-                  onClick={() => toggle(row.key)}
-                  className={
-                    "flex h-full w-full items-center gap-2 rounded-md pr-2 text-xs font-medium text-muted-foreground hover:bg-muted " +
-                    (project ? "pl-5" : "pl-2")
-                  }
-                >
-                  {project ? (
-                    <ProjectBadge
-                      projectId={project.projectId}
-                      projectName={project.name}
-                    />
-                  ) : (
-                    Icon && <Icon className={colors[row.section]} size={15} />
-                  )}
-                  <span className="truncate">
-                    {project ? project.name : row.section}
-                  </span>
-                  <span className="shrink-0 tabular-nums">{row.count}</span>
-                  <ChevronRight
-                    size={13}
-                    className={
-                      "ml-auto shrink-0 " +
-                      (collapsed.has(row.key) ? "" : "rotate-90")
-                    }
-                  />
-                </button>
-              ) : (
-                <ThreadRow
-                  thread={row.thread}
-                  project={names.get(row.thread.projectId) ?? ""}
-                  now={now}
-                  active={row.thread.id === activeThreadId}
-                  onNavigate={onNavigate}
-                />
-              )}
-            </div>
-          );
-        })}
-      </div>
-      {(!rows.length || error) && (
-        <p
-          role="status"
-          className="px-2 py-5 text-center text-xs text-muted-foreground"
+    <div className="flex min-h-full shrink-0 flex-col text-sm">
+      <div className="mx-2">
+        <div
+          className="flex items-center gap-1"
+          style={{ height: headerHeight }}
         >
-          {error
-            ? "Could not load threads"
-            : loading
-              ? "Loading threads…"
-              : page?.hasNextPage
-                ? "No matches on loaded pages"
-                : query
-                  ? "No matching threads"
+          {archived && (
+            <button
+              className={control}
+              aria-label="Back to inbox"
+              onClick={() => change(inbox)}
+            >
+              <ArrowLeft size={17} />
+            </button>
+          )}
+          {archived ? (
+            <button
+              className="h-full min-w-0 flex-1 truncate text-left font-medium"
+              onClick={() => open("Projects")}
+            >
+              {title ? title + " archive" : "All archives"}
+            </button>
+          ) : (
+            <strong className="flex-1 pl-2 font-semibold">Thread Inbox</strong>
+          )}
+          <button
+            className={control}
+            aria-label="Browse archive"
+            title="Browse archive"
+            onClick={() => open("Archive")}
+          >
+            <Archive size={16} />
+          </button>
+          <button
+            className={control}
+            aria-label="Inbox settings"
+            title="Inbox settings"
+            onClick={() => open("Settings")}
+          >
+            <SlidersHorizontal size={16} />
+          </button>
+        </div>
+        <div className="relative" style={{ height: list.getTotalSize() }}>
+          {list.getVirtualItems().map((item) => {
+            const row = rows[item.index];
+            const project = "projectId" in row ? row : null;
+            const Icon = "section" in row ? icons[row.section] : null;
+            return (
+              <div
+                key={item.key}
+                className="absolute inset-x-0 top-0"
+                style={{
+                  height: item.size,
+                  transform:
+                    "translateY(" + (item.start - headerHeight) + "px)",
+                }}
+              >
+                {"section" in row ? (
+                  <button
+                    aria-expanded={!collapsed.has(row.key)}
+                    aria-label={
+                      project
+                        ? project.name +
+                          ", " +
+                          row.section +
+                          ", " +
+                          row.count +
+                          (row.count === 1 ? " thread" : " threads")
+                        : undefined
+                    }
+                    onClick={() => toggle(row.key)}
+                    className={
+                      "flex h-full w-full items-center gap-2 rounded-md pr-2 font-medium hover:bg-muted " +
+                      (project
+                        ? "pl-5 text-xs text-muted-foreground"
+                        : "pl-2 text-sm")
+                    }
+                  >
+                    {project ? (
+                      <ProjectBadge
+                        projectId={project.projectId}
+                        projectName={project.name}
+                      />
+                    ) : (
+                      Icon && <Icon className={colors[row.section]} size={15} />
+                    )}
+                    <span className="truncate">
+                      {project ? project.name : row.section}
+                    </span>
+                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                      {row.count}
+                    </span>
+                    <ChevronRight
+                      size={13}
+                      className={
+                        "ml-auto shrink-0 " +
+                        (collapsed.has(row.key) ? "" : "rotate-90")
+                      }
+                    />
+                  </button>
+                ) : (
+                  <ThreadRow
+                    thread={row.thread}
+                    compact={compact}
+                    density={density}
+                    project={names.get(row.thread.projectId) ?? ""}
+                    now={now}
+                    active={row.thread.id === activeThreadId}
+                    onNavigate={onNavigate}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+        {(!rows.length || error) && (
+          <p
+            role="status"
+            className="px-2 py-5 text-center text-xs text-muted-foreground"
+          >
+            {error
+              ? "Could not load threads"
+              : loading
+                ? "Loading threads…"
+                : page?.hasNextPage
+                  ? "No matches on loaded pages"
                   : archived
                     ? "No archived threads"
                     : "Inbox empty"}
-        </p>
-      )}
-      {page && (page.hasNextPage || page.isFetchNextPageError) && (
+          </p>
+        )}
+        {archived &&
+          page &&
+          (page.hasNextPage || page.isFetchNextPageError) && (
+            <button
+              disabled={page.isFetchingNextPage}
+              className="min-h-11 w-full rounded-md py-3 text-xs hover:bg-muted"
+              onClick={() => void page.fetchNextPage().catch(() => {})}
+            >
+              {page.isFetchingNextPage
+                ? "Loading…"
+                : page.isFetchNextPageError
+                  ? "Retry loading older threads"
+                  : "Load older threads"}
+            </button>
+          )}
+      </div>
+      {/* Keep the toolbar in normal flow so it reserves space after the last
+          virtual row, even when BB resizes the scrolling viewport. */}
+      <nav
+        aria-label="Inbox shortcuts"
+        style={{ height: barHeight }}
+        className="sticky bottom-0 z-10 mt-auto flex shrink-0 items-center gap-1 border-t bg-sidebar px-2"
+      >
         <button
-          disabled={page.isFetchingNextPage}
-          className="w-full rounded-md py-3 text-xs hover:bg-muted"
-          onClick={() => void page.fetchNextPage().catch(() => {})}
+          className={shortcut}
+          onClick={() => (archived ? change(inbox) : open("Jump"))}
         >
-          {page.isFetchingNextPage
-            ? "Loading…"
-            : page.isFetchNextPageError
-              ? "Retry loading older threads"
-              : "Load older threads"}
+          {archived ? <Inbox size={18} /> : <ChevronsUpDown size={18} />}
+          {archived ? "Inbox" : "Jump"}
         </button>
+        <button
+          className={shortcut}
+          aria-label="Search threads"
+          onClick={() => open(archived ? "Archive" : "Search")}
+        >
+          <Search size={17} />
+          Search
+        </button>
+        <button className={shortcut} onClick={() => open("Projects")}>
+          <Folder size={18} />
+          Projects
+        </button>
+        <button
+          className="flex h-11 w-[31%] min-w-14 flex-col items-center justify-center rounded-xl bg-blue-200 px-1 text-blue-950 hover:bg-blue-300"
+          aria-label={project ? "New thread in " + project : "New thread"}
+          title={project ? "New thread in " + project : "New thread"}
+          onClick={() => {
+            navigate.toCompose({
+              ...(projectId ? { projectId } : {}),
+              focusPrompt: true,
+            });
+            if (compact) onNavigate();
+          }}
+        >
+          <span className="flex items-center gap-1 font-semibold">
+            <MessageCirclePlus size={16} />
+            New
+          </span>
+          {project && (
+            <span className="max-w-full truncate text-[11px]">{project}</span>
+          )}
+        </button>
+      </nav>
+      {panel && (
+        <InboxSheet
+          panel={panel}
+          open={open}
+          compact={compact}
+          projects={projects}
+          names={names}
+          current={projectId}
+          threads={threads}
+          page={page}
+          view={view}
+          jump={jump}
+          density={density}
+          setDensity={chooseDensity}
+          archive={(id) => change({ kind: "archive", projectId: id })}
+          navigate={onNavigate}
+        />
       )}
     </div>
   );
 }
 export default definePluginApp((app) => {
-  const footer: Footer = {};
-  app.experimental_sidebarFooter.register({
-    id: "new-thread",
-    kind: "action",
-    icon: "MessageCirclePlus",
-    label: "New thread",
-    onActivate({ navigate }) {
-      const target = footer.target;
-      navigate.toCompose({
-        ...(target?.projectId ? { projectId: target.projectId } : {}),
-        focusPrompt: true,
-      });
-      target?.closeDrawer?.();
-    },
-  });
   app.slots.experimental_threadList({
     id: "inbox",
     title: "Thread Inbox",
     description:
       "Group threads by project within Waiting, Finished and Active.",
-    component: (props) => <Sidebar {...props} footer={footer} />,
+    component: Sidebar,
   });
 });
