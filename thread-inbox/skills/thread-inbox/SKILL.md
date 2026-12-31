@@ -10,8 +10,9 @@ Select Thread Inbox in Settings → Appearance → Thread list. Its provider key
 The sidebar shows Waiting first, Finished next and Active last.
 Waiting covers input, pending starts, offline hosts, failures and idle queued
 work. Active covers starting, running and stopping turns and provisioning.
-Finished means the main agent is idle. The count beside the layers icon includes running
-background commands, agents and workflows. They do not change the section.
+Finished means the main agent is idle. A blue activity icon marks a running agent.
+The layers icon counts running background commands, agents and workflows.
+They do not change the section.
 Each status groups threads by project A–Z. Collapse projects independently in each status.
 Pins come first within a project, followed by recent status changes. Archives
 stay newest first. Search includes collapsed groups without changing their state.
@@ -19,6 +20,10 @@ stay newest first. Search includes collapsed groups without changing their state
 Choose the sliders at the top of the inbox or Jump → Thread size. Compact is
 the default. Comfortable increases type size and row height. The choice is
 saved locally in the browser when storage is available.
+
+On desktop, hovering over a thread or focusing it with Tab reveals its actions
+in place of the time. Holding the shortcut modifier keeps the assigned number
+visible beside the menu. Touch layouts keep the actions visible.
 
 The shortcut bar stays above BB's footer. Jump expands a status and its
 projects. New opens a composer in the displayed project. A project archive
