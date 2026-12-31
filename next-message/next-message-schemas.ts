@@ -94,6 +94,10 @@ export const storedMemorySchema = z.object({
   text: z.string(),
   /** How many replies the text was learned from. */
   replies: z.number().int(),
+  /** Lines the user wrote. Updates keep them and rebuild the rest. */
+  userLines: z.array(z.string()).default([]),
+  /** When the user last cleared the memory. Older replies stay forgotten. */
+  learnFrom: z.number().default(0),
   /** Send time of the newest reply already learned from. */
   coveredThrough: z.number(),
   updatedAt: z.number().nullable(),
@@ -103,6 +107,14 @@ export const storedMemorySchema = z.object({
 });
 
 export type StoredMemory = z.infer<typeof storedMemorySchema>;
+
+export const acceptedSuggestionsSchema = z.array(
+  z.object({
+    threadId: z.string(),
+    text: z.string(),
+    acceptedAt: z.number(),
+  }),
+);
 
 export const memoryTextSchema = z.string().trim().min(1).max(MEMORY_MAX_CHARS);
 

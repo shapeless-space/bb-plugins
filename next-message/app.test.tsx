@@ -235,7 +235,10 @@ describe("next-message frontend app", () => {
     await waitFor(() => {
       expect(slot.inspection.composer.submits).toHaveLength(1);
     });
-    expect(dismissMock).toHaveBeenCalledWith({ threadId: "thr_1" });
+    expect(dismissMock).toHaveBeenCalledWith({
+      threadId: "thr_1",
+      accepted: "Commit this change",
+    });
   });
 
   it("exposes the visible suggestion through rebindable commands", async () => {
@@ -309,7 +312,10 @@ describe("next-message frontend app", () => {
       expect(slot.inspection.composer.text).toBe("Commit this change");
     });
     expect(slot.inspection.composer.submits).toHaveLength(0);
-    expect(dismissMock).toHaveBeenCalledWith({ threadId: "thr_keys" });
+    expect(dismissMock).toHaveBeenCalledWith({
+      threadId: "thr_keys",
+      accepted: "Commit this change",
+    });
     expect(command("dismiss-suggestion").isAvailable!(context())).toBe(false);
   });
 

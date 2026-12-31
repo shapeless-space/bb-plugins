@@ -9,13 +9,19 @@ import {
   MEMORY_MAX_CHARS,
   buildMemoryPrompt,
   findReplyMoments,
+  findUserLines,
   isMemoryUpdateDue,
   parseMemoryOutput,
+  requiredEvidence,
+  takeAcceptedSuggestion,
   toPastReply,
 } from "./memory-logic.js";
 import { buildHarnessPrompt } from "./next-message-logic.js";
 
 const BULLETS = "- They ask for a review, then fix it all\n- They commit last";
+/** What the model answers: each habit with the moments that show it. */
+const CITED =
+  "- [1, 2, 3] They ask for a review, then fix it all\n- [2, 3, 4] They commit last";
 const KEY = "sk-abcdefghijklmnopqrstuvwxyz0123456789";
 
 describe("memory logic", () => {
@@ -117,25 +123,94 @@ describe("memory logic", () => {
   });
 
   it("keeps whole bullets within the limit and rejects anything else", () => {
-    expect(parseMemoryOutput(`Here:\n${BULLETS}\n`)).toBe(BULLETS);
-    expect(parseMemoryOutput("You've hit your limit · resets 5pm")).toBeNull();
-    expect(parseMemoryOutput("- Only one")).toBeNull();
-    const long = Array.from({ length: 9 }, () => `- ${"x".repeat(150)}`);
-    const kept = parseMemoryOutput(long.join("\n"))!;
+    expect(parseMemoryOutput(`Here:\n${CITED}\n`, 10)).toBe(BULLETS);
+    expect(
+      parseMemoryOutput("You've hit your limit · resets 5pm", 10),
+    ).toBeNull();
+    expect(parseMemoryOutput("- No evidence given", 10)).toBeNull();
+    const long = Array.from(
+      { length: 9 },
+      () => `- [1, 2, 3] ${"x".repeat(150)}`,
+    );
+    const kept = parseMemoryOutput(long.join("\n"), 10)!;
     expect(kept.length).toBeLessThanOrEqual(MEMORY_MAX_CHARS);
     expect(kept.split("\n").every((line) => line.length === 152)).toBe(true);
   });
 
-  it("builds on the current memory only when there is one", () => {
+  it("saves only habits that enough different replies show", () => {
+    const save = (line: string, count = 10) => parseMemoryOutput(line, count);
+    expect(save("- [1, 2, 3] They push")).toBe("- They push");
+    expect(save("- [1, 2] They push")).toBeNull();
+    // Repeated and made-up numbers are not evidence.
+    expect(save("- [1, 1, 2, 0, 99] They push")).toBeNull();
+    // One exception among many replies needs more than three.
+    expect([10, 48, 49, 80].map(requiredEvidence)).toEqual([3, 3, 4, 5]);
+    expect(save("- [1, 2, 3] They push", 80)).toBeNull();
+    expect(save("- [1, 2, 3, 4, 5] They push", 80)).toBe("- They push");
+  });
+
+  it("cuts rare exceptions out of a habit", () => {
+    const save = (habit: string) =>
+      parseMemoryOutput(`- [1, 2, 3] ${habit}`, 10);
+    expect(
+      save("After a review, they fix and commit; they may say not to push."),
+    ).toBe("- After a review, they fix and commit.");
+    expect(save("They commit and push, sometimes in two messages.")).toBe(
+      "- They commit and push.",
+    );
+    expect(save("When they finish, they may push.")).toBeNull();
+    expect(save("They might push.")).toBeNull();
+  });
+
+  it("keeps the user's lines first and tells the model not to repeat them", () => {
+    const userLines = ["- Always push"];
+    expect(parseMemoryOutput(CITED, 10, userLines)).toBe(
+      `- Always push\n${BULLETS}`,
+    );
     const moments = [
       { agentEnding: "Done.", reply: "Commit", threadId: "t", createdAt: 1 },
     ];
-    expect(buildMemoryPrompt({ moments, currentMemory: "" })).not.toContain(
-      "Current profile:",
-    );
-    expect(buildMemoryPrompt({ moments, currentMemory: BULLETS })).toContain(
-      `Current profile:\n${BULLETS}`,
-    );
+    const heading = "The user wrote these points themselves.";
+    expect(buildMemoryPrompt({ moments, userLines })).toContain(heading);
+    expect(buildMemoryPrompt({ moments, userLines: [] })).not.toContain(heading);
+  });
+
+  it("tells the user's lines from the learned ones", () => {
+    expect(
+      findUserLines({
+        text: "- Learned\n\n- Mine\n- Learned, but reworded\n",
+        previousText: "- Mine\n- Learned\n- Learned, but wrong",
+        previousUserLines: ["- Mine"],
+      }),
+    ).toEqual(["- Mine", "- Learned, but reworded"]);
+  });
+
+  it("matches one unchanged reply to each accepted suggestion", () => {
+    const minute = 60_000;
+    const at = 100 * minute;
+    const reply = (createdAt: number, overrides = {}) => ({
+      text: "Commit it",
+      threadId: "thr_1",
+      createdAt,
+      ...overrides,
+    });
+    const take = (item: ReturnType<typeof reply>) =>
+      takeAcceptedSuggestion(
+        [{ threadId: "thr_1", text: "Commit  it", acceptedAt: at }],
+        item,
+      );
+    // Sent at once, or filled in and sent a little later.
+    expect(take(reply(at - 50))).toBe(true);
+    expect(take(reply(at + 5 * minute))).toBe(true);
+    // Typed at another time, in another thread, or edited first.
+    expect(take(reply(at - 5 * minute))).toBe(false);
+    expect(take(reply(at + 60 * minute))).toBe(false);
+    expect(take(reply(at, { threadId: "thr_2" }))).toBe(false);
+    expect(take(reply(at, { text: "Commit it and push" }))).toBe(false);
+
+    const accepted = [{ threadId: "thr_1", text: "Commit it", acceptedAt: at }];
+    expect(takeAcceptedSuggestion(accepted, reply(at))).toBe(true);
+    expect(takeAcceptedSuggestion(accepted, reply(at + 1))).toBe(false);
   });
 
   it("adds memory to the suggestion prompt only when there is some", () => {
@@ -164,7 +239,7 @@ describe("project memory", () => {
     }[] = [];
     const prompts = { memory: [] as string[], suggestion: [] as string[] };
     const hooks = {
-      onMemory: async (_signal?: AbortSignal): Promise<string> => BULLETS,
+      onMemory: async (_signal?: AbortSignal): Promise<string> => CITED,
       /** Runs before a thread is read for memory; throw to fail that read. */
       onReadThread: (_threadId: string): void => {},
     };
@@ -277,7 +352,7 @@ describe("project memory", () => {
     const held = new Promise<void>((resolve) => (release = resolve));
     t.hooks.onMemory = async () => {
       await held;
-      return BULLETS;
+      return CITED;
     };
     await plugin(t.bb);
 
@@ -310,7 +385,33 @@ describe("project memory", () => {
     await t.harness.dispose();
   });
 
-  it("updates after 20 more replies, sending only the new ones", async () => {
+  it("does not learn from suggestions the user accepted", async () => {
+    const t = setup();
+    await plugin(t.bb);
+    t.send(11, "proj_1", Date.now());
+    // Accepted together, so neither record may overwrite the other.
+    await Promise.all(
+      ["reply 3", "reply 4"].map((accepted) =>
+        t.harness.callRpc("dismiss", { threadId: "thr_1", accepted }),
+      ),
+    );
+    // Dismissing without accepting records nothing.
+    await t.harness.callRpc("dismiss", { threadId: "thr_1" });
+    await t.finishTurn();
+    // Only 9 of the 11 were typed: too few for a first memory.
+    expect(t.prompts.memory).toHaveLength(0);
+
+    t.send(1, "proj_1", Date.now());
+    await t.finishTurn();
+    expect(t.prompts.memory).toHaveLength(1);
+    expect(t.prompts.memory[0]).toContain('User: "reply 5"');
+    expect(t.prompts.memory[0]).not.toContain('User: "reply 3"');
+    expect(t.prompts.memory[0]).not.toContain('User: "reply 4"');
+    expect((await t.project()).replies).toBe(10);
+    await t.harness.dispose();
+  });
+
+  it("rebuilds from recent replies after 20 more", async () => {
     const t = setup();
     await plugin(t.bb);
     t.send(10);
@@ -321,9 +422,10 @@ describe("project memory", () => {
     t.send(1);
     await t.finishTurn();
     expect(t.prompts.memory).toHaveLength(2);
-    expect(t.prompts.memory[1]).toContain(BULLETS);
-    expect(t.prompts.memory[1]).toContain('User: "reply 11"');
-    expect(t.prompts.memory[1]).not.toContain('User: "reply 10"');
+    // The old text is not sent, so a wrong habit cannot carry itself over.
+    expect(t.prompts.memory[1]).not.toContain("They commit last");
+    expect(t.prompts.memory[1]).toContain('User: "reply 1"');
+    expect(t.prompts.memory[1]).toContain('User: "reply 30"');
     expect((await t.project()).replies).toBe(30);
     await t.harness.dispose();
   });
@@ -343,7 +445,7 @@ describe("project memory", () => {
     t.send(4);
     await t.finishTurn();
     expect(t.prompts.memory).toHaveLength(2);
-    t.hooks.onMemory = async () => BULLETS;
+    t.hooks.onMemory = async () => CITED;
     t.send(1);
     await t.finishTurn();
     expect(t.prompts.memory).toHaveLength(3);
@@ -424,6 +526,27 @@ describe("project memory", () => {
     await t.harness.dispose();
   });
 
+  it("keeps the user's own lines when it rebuilds the rest", async () => {
+    const t = setup();
+    await plugin(t.bb);
+    t.send(10);
+    await t.finishTurn();
+    // The user drops one habit and adds a line.
+    await t.harness.callRpc("saveMemory", {
+      projectId: "proj_1",
+      text: "- They ask for a review, then fix it all\n- Always push",
+    });
+    t.hooks.onMemory = async () => "- [1, 2, 3] They like short names";
+    for (let round = 0; round < 2; round += 1) {
+      t.send(20);
+      await t.finishTurn();
+      expect((await t.project()).text).toBe(
+        "- Always push\n- They like short names",
+      );
+    }
+    await t.harness.dispose();
+  });
+
   it("does not let an update that starts during a save undo the edit", async () => {
     const t = setup();
     await plugin(t.bb);
@@ -434,7 +557,7 @@ describe("project memory", () => {
     const held = new Promise<void>((resolve) => (release = resolve));
     t.hooks.onMemory = async () => {
       await held;
-      return BULLETS;
+      return CITED;
     };
     const set = t.bb.storage.kv.set.bind(t.bb.storage.kv);
     let edited = false;
@@ -473,7 +596,7 @@ describe("project memory", () => {
     await expect(
       t.harness.callRpc("updateMemory", { projectId: "proj_1" }),
     ).rejects.toThrow();
-    t.hooks.onMemory = async () => BULLETS;
+    t.hooks.onMemory = async () => CITED;
     t.send(10, "proj_1", Date.now());
     await t.finishTurn();
     expect((await t.project()).text).toBe(BULLETS);
@@ -553,6 +676,21 @@ describe("project memory", () => {
     expect(t.prompts.memory).toHaveLength(1);
     await t.harness.callRpc("updateMemory", { projectId: "proj_1" });
     expect((await t.project()).text).toBe(BULLETS);
+    await t.harness.dispose();
+  });
+
+  it("never goes back to replies from before a clear by itself", async () => {
+    const t = setup();
+    await plugin(t.bb);
+    t.send(10);
+    await t.harness.callRpc("clearMemory", { projectId: "proj_1" });
+    for (const count of [10, 20]) {
+      t.send(count, "proj_1", Date.now());
+      await t.finishTurn();
+      expect(t.prompts.memory.at(-1)).toContain('User: "reply 11"');
+      expect(t.prompts.memory.at(-1)).not.toContain('User: "reply 10"');
+    }
+    expect(t.prompts.memory).toHaveLength(2);
     await t.harness.dispose();
   });
 });

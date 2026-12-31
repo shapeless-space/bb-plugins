@@ -3,14 +3,18 @@ import {
   type BbPluginApi,
 } from "@get-bb/plugin-sdk";
 import {
+  MAX_ACCEPTED_SUGGESTIONS,
   MEMORY_FIRST_MOMENTS,
   MEMORY_FIRST_REPLIES,
   MEMORY_MAX_MOMENTS,
   buildMemoryPrompt,
+  findUserLines,
   findReplyMoments,
   isMemoryUpdateDue,
   parseMemoryOutput,
+  takeAcceptedSuggestion,
   toPastReply,
+  type AcceptedSuggestion,
   type PastReply,
   type ReplyMoment,
 } from "./memory-logic.js";
@@ -19,6 +23,7 @@ import {
   type TimelineRowLike,
 } from "./next-message-logic.js";
 import {
+  acceptedSuggestionsSchema,
   storedMemorySchema,
   type ProjectMemory,
   type StoredMemory,
@@ -28,6 +33,7 @@ import {
 export const MEMORY_CHANGED_CHANNEL = "memory-changed";
 
 const MEMORY_KEY_PREFIX = "memory:";
+const ACCEPTED_KEY = "accepted-suggestions";
 const HISTORY_PAGE_SIZE = 200;
 const HISTORY_MAX_PAGES = 10;
 const TIMELINE_MAX_PAGES = 5;
@@ -59,6 +65,8 @@ function isNotFound(err: unknown): boolean {
 const EMPTY_MEMORY: StoredMemory = {
   text: "",
   replies: 0,
+  userLines: [],
+  learnFrom: 0,
   coveredThrough: 0,
   updatedAt: null,
   failedThrough: 0,
@@ -67,12 +75,14 @@ const EMPTY_MEMORY: StoredMemory = {
 
 /**
  * A short profile per project of how the user replies. It is read on every
- * suggestion and rewritten only once enough new replies have come in.
+ * suggestion and rebuilt only once enough new replies have come in.
  */
 export function createProjectMemory(options: ProjectMemoryOptions) {
   const { bb } = options;
   const active = new Map<string, ActiveWork>();
   let disposed = false;
+  /** Settles after the last queued write, so two accepts never overlap. */
+  let acceptedWrites: Promise<void> = Promise.resolve();
 
   const key = (projectId: string) => `${MEMORY_KEY_PREFIX}${projectId}`;
 
@@ -91,13 +101,20 @@ export function createProjectMemory(options: ProjectMemoryOptions) {
     announce(projectId);
   }
 
-  /** The project's latest replies sent after `since`, newest first. */
+  async function readAccepted(): Promise<AcceptedSuggestion[]> {
+    const raw = await bb.storage.kv.get<unknown>(ACCEPTED_KEY);
+    const parsed = acceptedSuggestionsSchema.safeParse(raw);
+    return parsed.success ? parsed.data : [];
+  }
+
+  /** The replies the user typed in the project after `since`, newest first. */
   async function readReplies(
     projectId: string,
     since: number,
     signal: AbortSignal,
   ): Promise<PastReply[]> {
     const replies: PastReply[] = [];
+    const accepted = await readAccepted();
     let cursor: string | null = null;
     for (let page = 0; page < HISTORY_MAX_PAGES; page += 1) {
       const result: Awaited<
@@ -111,7 +128,8 @@ export function createProjectMemory(options: ProjectMemoryOptions) {
         if (entry.createdAt <= since) return replies;
         if (entry.projectId !== projectId) continue;
         const reply = toPastReply(entry);
-        if (reply) replies.push(reply);
+        if (!reply || takeAcceptedSuggestion(accepted, reply)) continue;
+        replies.push(reply);
         if (replies.length === MEMORY_MAX_MOMENTS) return replies;
       }
       cursor = result.nextCursor;
@@ -187,22 +205,25 @@ export function createProjectMemory(options: ProjectMemoryOptions) {
   ): Promise<Outcome> {
     const current = await read(projectId);
     const hasMemory = current.text.length > 0;
-    // Clearing sets `coveredThrough`, so automatic updates start afresh. A
-    // manual update of an empty memory asks for the whole history.
-    const since = manual && !hasMemory ? 0 : current.coveredThrough;
-    const replies = await readReplies(projectId, since, signal);
+    // A manual update of an empty memory asks for the whole history.
+    const wholeHistory = manual && !hasMemory;
+    const newReplies = await readReplies(
+      projectId,
+      wholeHistory ? 0 : current.coveredThrough,
+      signal,
+    );
 
     if (manual) {
-      if (!hasMemory && replies.length < MEMORY_FIRST_REPLIES) {
+      if (!hasMemory && newReplies.length < MEMORY_FIRST_REPLIES) {
         throw new Error(
-          `This project has ${replies.length} usable replies. Memory needs at least ${MEMORY_FIRST_REPLIES}.`,
+          `This project has ${newReplies.length} usable replies. Memory needs at least ${MEMORY_FIRST_REPLIES}.`,
         );
       }
-      if (replies.length === 0) return "not-due";
+      if (newReplies.length === 0) return "not-due";
     } else if (
       !isMemoryUpdateDue({
         hasMemory,
-        replyTimes: replies.map((reply) => reply.createdAt),
+        replyTimes: newReplies.map((reply) => reply.createdAt),
         failedThrough: current.failedThrough,
       })
     ) {
@@ -211,6 +232,10 @@ export function createProjectMemory(options: ProjectMemoryOptions) {
 
     announce(projectId);
     try {
+      // Rebuilt from recent replies each time. Building on the last text would
+      // keep a wrong habit for good, with nothing left to check it against.
+      const learnFrom = wholeHistory ? 0 : current.learnFrom;
+      const replies = await readReplies(projectId, learnFrom, signal);
       const moments = await readMoments(replies, signal);
       const latest = moments.at(-1);
       if (!latest || (!hasMemory && moments.length < MEMORY_FIRST_MOMENTS)) {
@@ -219,18 +244,24 @@ export function createProjectMemory(options: ProjectMemoryOptions) {
         );
       }
       const output = await options.complete({
-        prompt: buildMemoryPrompt({ moments, currentMemory: current.text }),
+        prompt: buildMemoryPrompt({ moments, userLines: current.userLines }),
         sourceThreadId: latest.threadId,
         signal,
       });
-      const text = parseMemoryOutput(output);
+      const text = parseMemoryOutput(
+        output,
+        moments.length,
+        current.userLines,
+      );
       if (!text) throw new Error("The model returned no usable memory");
       // The user may have turned memory off while the model was working.
       if (!(await options.isEnabled())) return "cancelled";
       signal.throwIfAborted();
       await write(projectId, {
         text,
-        replies: (hasMemory ? current.replies : 0) + moments.length,
+        replies: moments.length,
+        userLines: current.userLines,
+        learnFrom,
         coveredThrough: replies[0]!.createdAt,
         updatedAt: Date.now(),
         failedThrough: 0,
@@ -242,7 +273,7 @@ export function createProjectMemory(options: ProjectMemoryOptions) {
       const message = err instanceof Error ? err.message : String(err);
       await write(projectId, {
         ...current,
-        failedThrough: replies[0]!.createdAt,
+        failedThrough: newReplies[0]!.createdAt,
         error: message,
       });
       throw err;
@@ -289,6 +320,21 @@ export function createProjectMemory(options: ProjectMemoryOptions) {
   return {
     read,
 
+    /** Remember that a reply came from a suggestion, so it is not learned from. */
+    recordAccepted(threadId: string, text: string): Promise<void> {
+      const acceptedAt = Date.now();
+      const write = acceptedWrites.then(async () => {
+        const accepted = await readAccepted();
+        accepted.push({ threadId, text, acceptedAt });
+        await bb.storage.kv.set(
+          ACCEPTED_KEY,
+          accepted.slice(-MAX_ACCEPTED_SUGGESTIONS),
+        );
+      });
+      acceptedWrites = write.catch(() => {});
+      return write;
+    },
+
     /** Update in the background once enough new replies have come in. */
     async updateIfDue(projectId: string): Promise<void> {
       if (!(await options.isEnabled())) return;
@@ -322,11 +368,16 @@ export function createProjectMemory(options: ProjectMemoryOptions) {
       return outcome === "updated";
     },
 
-    /** Store the user's own text. Later updates build on it. */
+    /** Store the user's edit. Later updates keep the lines they wrote. */
     async save(projectId: string, text: string): Promise<void> {
       await edit(projectId, (current) => ({
         ...current,
         text,
+        userLines: findUserLines({
+          text,
+          previousText: current.text,
+          previousUserLines: current.userLines,
+        }),
         coveredThrough: current.coveredThrough || Date.now(),
         updatedAt: Date.now(),
         error: null,
@@ -335,9 +386,11 @@ export function createProjectMemory(options: ProjectMemoryOptions) {
 
     /** Forget the profile and everything it was learned from. */
     async clear(projectId: string): Promise<void> {
+      const now = Date.now();
       await edit(projectId, () => ({
         ...EMPTY_MEMORY,
-        coveredThrough: Date.now(),
+        learnFrom: now,
+        coveredThrough: now,
       }));
     },
 
@@ -361,7 +414,10 @@ export function createProjectMemory(options: ProjectMemoryOptions) {
 
     async dispose(): Promise<void> {
       disposed = true;
-      await Promise.all([...active.keys()].map(cancelActive));
+      await Promise.all([
+        acceptedWrites,
+        ...[...active.keys()].map(cancelActive),
+      ]);
     },
   };
 }

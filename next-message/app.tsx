@@ -502,18 +502,26 @@ export function NextMessageBanner() {
     }
   });
 
-  const handleDismiss = useCallback(async () => {
+  const clearSuggestions = useCallback(async (accepted?: string) => {
     if (!threadId) return;
     requestSeqRef.current += 1;
     setState((prev) =>
       prev ? { ...prev, status: "idle", suggestions: [], error: null } : null,
     );
     try {
-      await rpc.call("dismiss", { threadId });
+      await rpc.call("dismiss", {
+        threadId,
+        ...(accepted ? { accepted } : {}),
+      });
     } catch {
       // Best-effort clear.
     }
   }, [rpc, threadId]);
+
+  const handleDismiss = useCallback(
+    () => clearSuggestions(),
+    [clearSuggestions],
+  );
 
   const suggestions = state?.suggestions ?? [];
   const safeIndex =
@@ -543,7 +551,7 @@ export function NextMessageBanner() {
           suggestion: activeSuggestion,
           shouldSend,
           onAccepted: () => {
-            void handleDismiss();
+            void clearSuggestions(activeSuggestion);
           },
         });
       } finally {
@@ -552,8 +560,8 @@ export function NextMessageBanner() {
     },
     [
       activeSuggestion,
+      clearSuggestions,
       composer,
-      handleDismiss,
       state?.clickBehavior,
       submitting,
       threadId,

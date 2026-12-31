@@ -13,7 +13,7 @@ The `next-message` plugin watches finished turns (`thread.idle`) and reuses your
 - `bb next-message generate [threadId] [--json]` — Generate fresh suggestions immediately from the thread's recent turns.
 - `bb next-message clear [threadId]` — Clear cached suggestions for a thread.
 - `bb next-message memory show [--project <id>] [--json]` — Show what was learned about the user's replies in a project (defaults to the current project).
-- `bb next-message memory update [--project <id>]` — Learn from new replies now. A project's first memory needs at least 10 replies; later updates need only one new reply. Updates also run by themselves after every 20 new replies.
+- `bb next-message memory update [--project <id>]` — Learn from new replies now. A project's first memory needs at least 10 typed replies; later updates need only one new reply. Suggestions the user accepts unchanged do not count. Updates also run by themselves after every 20 new replies.
 - `bb next-message memory clear [--project <id>]` — Delete the memory and learn only from replies sent afterwards. A later `memory update` reads the whole history again. Ask the user before clearing.
 - `bb next-message model [providerId] [model] [--reasoning <level>] [--tier <tier>]` — Show or set the provider and model. Use `match-thread` as the provider to follow each thread. The provider and model are not `bb plugin config` keys.
 

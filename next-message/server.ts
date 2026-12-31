@@ -91,6 +91,8 @@ export const rpcContract = defineRpcContract({
     input: z
       .object({
         threadId: z.string().trim().min(1),
+        /** The suggestion the user accepted, when that is why it goes away. */
+        accepted: z.string().trim().min(1).optional(),
       })
       .strict(),
     output: dismissResultSchema,
@@ -814,8 +816,11 @@ export default async function plugin(bb: BbPluginApi) {
     async regenerate({ threadId }) {
       return generateForThread({ threadId });
     },
-    async dismiss({ threadId }) {
-      await clearStored(threadId);
+    async dismiss({ threadId, accepted }) {
+      await Promise.all([
+        clearStored(threadId),
+        accepted ? memory.recordAccepted(threadId, accepted) : undefined,
+      ]);
       return { ok: true as const };
     },
     async getMemory() {

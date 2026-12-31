@@ -15,7 +15,7 @@ When an agent finishes, a small bar with a suggested reply appears just above th
 
 After each turn, the plugin reads the recent messages (8 by default) and generates the suggestions in an isolated folder outside your project with tools disabled. For Codex, it runs `codex exec --ephemeral` on the host so suggestion requests never appear in the Codex app's recent chats; for other providers, it runs a short hidden worker thread and deletes it when it finishes.
 
-After 10 replies in a project, the plugin summarizes how you reply and saves that summary in BB. It updates the summary after every 20 new replies and adds it to each suggestion request. Turn off **Learn from past replies** to stop this.
+After 10 replies you typed in a project, the plugin summarizes the habits it has seen several times and saves that summary in BB. Suggestions you accept unchanged do not count. It rebuilds the summary after every 20 new replies, keeping any lines you wrote yourself, and adds it to each suggestion request. Turn off **Learn from past replies** to stop this.
 
 ## Cost and requirements
 
