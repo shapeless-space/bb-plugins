@@ -1,3 +1,4 @@
+import "./player.css";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { definePluginApp } from "@get-bb/plugin-sdk/app";
 import { linkedAudio } from "./links";
@@ -9,6 +10,18 @@ export default definePluginApp((app) => {
   app.contentScripts.register({
     id: "audio-lifecycle",
     mount: () => playback.dispose,
+  });
+
+  app.slots.experimental_threadHeaderRow({
+    id: "audio-dock",
+    component: function AudioDock({ threadId }) {
+      const slot = useRef<HTMLDivElement>(null);
+      useLayoutEffect(
+        () => playback.registerDock(slot.current!, threadId),
+        [threadId],
+      );
+      return <div ref={slot} style={{ minWidth: 0, width: "100%" }} />;
+    },
   });
 
   function Player({
