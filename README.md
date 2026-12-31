@@ -12,6 +12,8 @@ The authoritative list of plugins lives in [`plugins.yaml`](./plugins.yaml).
 | `next-message` | [`./next-message`](./next-message) | Generate lightweight, context-aware next-message suggestions above the composer. |
 | `audio-player` | [`./audio-player`](./audio-player) | Play workspace audio inline in BB chat on mobile and desktop. |
 | `fork-from-message` | [`./fork-from-message`](./fork-from-message) | Fork a conversation from your messages or agent replies into a new thread. |
+| `project-badges` | [`./project-badges`](./project-badges) | Give projects automatic initials or Lucide icons and colour their threads. |
+| `thread-inbox` | [`./thread-inbox`](./thread-inbox) | Group threads by status and browse archives from the project picker. |
 
 ## Install & update all plugins
 

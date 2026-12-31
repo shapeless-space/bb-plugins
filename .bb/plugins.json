@@ -18,6 +18,14 @@
     {
       "name": "fork-from-message",
       "source": "./fork-from-message"
+    },
+    {
+      "name": "project-badges",
+      "source": "./project-badges"
+    },
+    {
+      "name": "thread-inbox",
+      "source": "./thread-inbox"
     }
   ]
 }
