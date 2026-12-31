@@ -140,6 +140,7 @@ export function InboxSheet({
   useLayoutEffect(() => {
     const el = dialog.current!;
     el.showModal();
+    el.focus({ preventScroll: true });
     return () => el.close();
   }, []);
   useLayoutEffect(() => {
@@ -179,11 +180,12 @@ export function InboxSheet({
   return (
     <dialog
       ref={dialog}
+      tabIndex={-1}
       aria-label={title}
       className={
         compact
-          ? "fixed m-0 max-h-none w-full max-w-none border-none bg-transparent p-0 text-popover-foreground backdrop:bg-black/50"
-          : "m-auto w-[min(460px,94vw)] rounded-xl border bg-popover p-0 text-sm text-popover-foreground shadow-xl backdrop:bg-black/40"
+          ? "fixed m-0 max-h-none w-full max-w-none border-none bg-transparent p-0 text-popover-foreground outline-none backdrop:bg-black/50"
+          : "m-auto w-[min(460px,94vw)] rounded-xl border bg-popover p-0 text-sm text-popover-foreground shadow-xl outline-none backdrop:bg-black/40"
       }
       style={
         compact
@@ -197,7 +199,7 @@ export function InboxSheet({
     >
       <div
         className={
-          "flex flex-col bg-popover px-3 pt-1 text-sm " +
+          "flex flex-col bg-popover px-3 pt-2 text-sm " +
           (compact
             ? "absolute inset-x-0 bottom-0 rounded-t-2xl"
             : "max-h-[75dvh]")
@@ -214,7 +216,7 @@ export function InboxSheet({
               : 10,
         }}
       >
-        <div className="flex shrink-0 items-center gap-2 pl-2">
+        <div className="mb-1 flex shrink-0 items-center gap-2 pl-2">
           <strong className="min-w-0 flex-1 truncate text-base font-semibold">
             {title}
           </strong>

@@ -158,6 +158,7 @@ it("uses display names, keeps duplicate names distinct and leaves archives newes
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
+    this.querySelector<HTMLElement>("button, input, a")?.focus();
   };
   HTMLDialogElement.prototype.close = function () {
     this.open = false;
@@ -409,11 +410,12 @@ it("keeps the keyboard closed on mobile and lets a project search pick the secon
   const { slot } = await mount(true);
   try {
     fireEvent.click(slot.getByText("Projects"));
+    const dialog = slot.getByRole("dialog");
     const input = slot.getByLabelText("Search projects");
+    expect(document.activeElement).toBe(dialog);
+    expect(document.activeElement).not.toBe(slot.getByLabelText("Close"));
     expect(document.activeElement).not.toBe(input);
-    const link = slot
-      .getByRole("dialog")
-      .querySelector('a[href="/new/HomeKit"]')!;
+    const link = dialog.querySelector('a[href="/new/HomeKit"]')!;
     const hit = vi.fn((e: Event) => e.preventDefault());
     link.addEventListener("click", hit);
     expect(link.classList.contains("bg-muted")).toBe(false);
