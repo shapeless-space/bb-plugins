@@ -60,15 +60,14 @@ const projectOrder = new Intl.Collator(undefined, {
   sensitivity: "base",
 });
 
-export function buildRows(
+export function matchingThreads(
   threads: readonly Thread[],
   names: ReadonlyMap<string, string>,
   view: View,
   search: string,
-  collapsed: ReadonlySet<string>,
-): Row[] {
+) {
   const query = search.trim().toLowerCase();
-  const filtered = threads.filter((t) => {
+  return threads.filter((t) => {
     if (t.isHidden || Boolean(t.isArchived) !== (view.kind === "archive"))
       return false;
     if (
@@ -83,6 +82,16 @@ export function buildRows(
       names.get(t.projectId)?.toLowerCase().includes(query)
     );
   });
+}
+
+export function buildRows(
+  threads: readonly Thread[],
+  names: ReadonlyMap<string, string>,
+  view: View,
+  search: string,
+  collapsed: ReadonlySet<string>,
+): Row[] {
+  const filtered = matchingThreads(threads, names, view, search);
   const recent = (a: Thread, b: Thread) => timestamp(b) - timestamp(a);
   if (view.kind === "archive")
     return filtered.sort(recent).map((thread) => ({ thread }));

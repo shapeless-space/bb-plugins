@@ -14,15 +14,20 @@ Each status lists projects A–Z. Select a project heading to collapse it in tha
 
 With **Project Badges** enabled, the project’s coloured icon or automatic initials appear before its name in each group heading. Change colours and icons in **Project Badges** in BB navigation. Keep **Thread Inbox** selected as the thread list. Without Project Badges, headings show a folder. Thread rows and archives have no project icons.
 
-## Projects
+## Inbox controls
 
-Choose **New thread** (the speech bubble with a plus) in BB’s sidebar footer. BB controls the order and may put the action under **More** when space is limited. The footer stays outside the scrolling list. On phones, tapping the icon closes the drawer. The composer starts in the current project or the project whose archive you opened. You can change projects before sending.
+Use the sliders at the top or **Jump → Thread size** to choose **Compact** (default) or **Comfortable**. The browser remembers the choice locally when storage is available. On phones, titles can wrap to two lines. BB controls the drawer width and its own footer.
 
-Use **⌘N** on the Mac desktop to open BB’s composer, then choose the project in the composer. To pick first, click **Projects**, type a name, and press Enter. Use ↑ and ↓ to change the selection. Escape closes the picker. The current project comes first.
+The shortcut bar stays at the bottom of the list.
 
-Click the archive icon alongside a project to browse its archive, or choose **All archived threads**. Use the back arrow to return to the inbox. BB loads archived threads in pages across all projects. Search and project filters apply to loaded pages. Choose **Load older threads** for more.
+- **Jump** expands a status and its projects and scrolls to them.
+- **Search** finds threads by title or project, including threads in collapsed groups. The groups stay as you left them.
+- **Projects** opens the project picker. The current destination comes first. On phones, tap the search field to open the keyboard. On desktop, start typing immediately. Use ↑ and ↓ to select a result, Enter to open it and Escape to close the picker.
+- **New** opens the composer for the current project or the project whose archive is open. Check the project name under New. On Mac, ⌘N still opens BB’s composer.
 
-This plugin uses BB’s live data and performs no background writes. Search, archive selection and collapsed groups are local to the mounted sidebar. It provides an alternative to the Project Badges sidebar. Only one thread list can be active at once.
+Choose **Archive** beside a project or **All archived threads**. BB loads the archive in pages. Browse with **Load older threads**, or enter an archive search to check older pages automatically. **Stop** prevents further page requests. **Inbox** returns to your previous scroll position. Project settings are available from the sliders.
+
+Thread Inbox uses BB’s live data. Selecting a thread or project closes the phone drawer. It never submits a message. Only one thread list provider can be active at once.
 
 ## Development
 

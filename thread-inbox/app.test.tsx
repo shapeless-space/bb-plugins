@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
-import { fireEvent, waitFor } from "@testing-library/react";
+import { createElement } from "react";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import { it, expect, vi, afterEach, beforeAll } from "vitest";
 import { sectionFor, buildRows, age } from "./model";
-import type { PluginSidebarThread as Thread } from "@get-bb/plugin-sdk/app";
+import type {
+  PluginSidebarThread as Thread,
+  PluginSidebarThreadsState,
+} from "@get-bb/plugin-sdk/app";
 
 const projects = ["HomeKit", "Music"].map((name) => ({
   name,
@@ -159,8 +163,15 @@ beforeAll(() => {
     this.open = false;
   };
 });
-afterEach(() => vi.restoreAllMocks());
-async function mount(isCompactViewport = false, items = threads) {
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+async function mount(
+  isCompactViewport = false,
+  items = threads,
+  archivePage: PluginSidebarThreadsState["experimental_archived"] = null,
+) {
   const app = await loadPluginApp(() => import("./app"));
   const scroll = document.createElement("div");
   Object.defineProperties(scroll, {
@@ -168,20 +179,27 @@ async function mount(isCompactViewport = false, items = threads) {
     clientWidth: { value: 280 },
   });
   const onNavigate = vi.fn();
-  const slot = renderSlot(
-    app.threadLists[0],
-    {
-      activeProjectId: "Music",
-      activeThreadId: null,
-      onNavigate,
-      isCompactViewport,
-      experimental_scrollElement: scroll,
+  const props = {
+    activeProjectId: "Music",
+    activeThreadId: null,
+    onNavigate,
+    isCompactViewport,
+    experimental_scrollElement: scroll,
+  };
+  const registration = app.threadLists[0];
+  const slot = renderSlot(registration, props, {
+    sidebarThreads: {
+      projects,
+      threads: items,
+      experimental_archived: archivePage,
     },
-    {
-      sidebarThreads: { projects, threads: items },
-    },
-  );
-  return { slot, onNavigate, app };
+  });
+  function activate(activeThreadId: string) {
+    slot.rerender(
+      createElement(registration.component, { ...props, activeThreadId }),
+    );
+  }
+  return { slot, onNavigate, app, scroll, activate };
 }
 it("collapses projects independently per status and searches by project", async () => {
   const { slot } = await mount();
@@ -210,10 +228,12 @@ it("collapses projects independently per status and searches by project", async 
     fireEvent.change(slot.getByLabelText("Filter threads"), {
       target: { value: "muSIc" },
     });
-    expect(slot.queryByTitle(/Read logs/)).toBeNull();
-    expect(slot.queryByText("HomeKit")).toBeNull();
-    expect(slot.getByText("Music")).toBeTruthy();
-    expect(slot.getByTitle(/Bake/).getAttribute("href")).toBe("/threads/Bake");
+    const results = slot.getByRole("dialog");
+    expect(results.textContent).not.toContain("Read logs");
+    expect(results.textContent).toContain("Music");
+    expect(results.querySelector("a")?.getAttribute("href")).toBe(
+      "/threads/Bake",
+    );
   } finally {
     slot.lifecycle.unmount();
   }
@@ -298,72 +318,131 @@ it("mounts badges once per visible project header and never on thread or archive
 });
 
 it.each([false, true])(
-  "uses a single BB footer action outside the list (compact %s)",
+  "keeps one toolbar and composes in the displayed project (compact %s)",
   async (compact) => {
-    const { slot, onNavigate, app } = await mount(compact);
-    const toCompose = vi.fn();
-    const [action] = app.experimentalSidebarFooterItems;
-    expect(app.experimentalSidebarFooterItems).toHaveLength(1);
-    expect(action).toMatchObject({
-      kind: "action",
-      label: "New thread",
-      icon: "MessageCirclePlus",
-    });
-    if (action.kind !== "action") throw new Error("Expected action");
-    const activate = () =>
-      action.onActivate({ navigate: { toCompose } } as Parameters<
-        typeof action.onActivate
-      >[0]);
+    const { slot, onNavigate, scroll } = await mount(compact);
     try {
-      expect(slot.queryByRole("button", { name: "New thread" })).toBeNull();
-      fireEvent.click(slot.getByLabelText("Search threads"));
-      fireEvent.change(slot.getByLabelText("Filter threads"), {
-        target: { value: "no matches" },
-      });
-      activate();
-      expect(toCompose).toHaveBeenCalledWith({
-        projectId: "Music",
-        focusPrompt: true,
+      const toolbar = slot.getByRole("navigation", { name: "Inbox shortcuts" });
+      expect(toolbar.classList.contains("sticky")).toBe(true);
+      expect(slot.getByLabelText("New thread in Music").textContent).toContain(
+        "Music",
+      );
+      scroll.scrollTop = 95;
+      fireEvent.click(slot.getByText("Projects"));
+      fireEvent.click(slot.getByLabelText("Archive for HomeKit"));
+      expect(scroll.scrollTop).toBe(0);
+      fireEvent.click(slot.getByLabelText("New thread in HomeKit"));
+      expect(slot.navigateCalls.at(-1)).toMatchObject({
+        method: "toCompose",
+        options: { projectId: "HomeKit", focusPrompt: true },
       });
       expect(onNavigate).toHaveBeenCalledTimes(compact ? 1 : 0);
+      fireEvent.click(slot.getByText("Inbox"));
+      expect(scroll.scrollTop).toBe(95);
+      fireEvent.click(slot.getByLabelText("New thread in Music"));
+      expect(slot.navigateCalls.at(-1)).toMatchObject({
+        method: "toCompose",
+        options: { projectId: "Music", focusPrompt: true },
+      });
     } finally {
       slot.lifecycle.unmount();
     }
-    activate();
-    expect(toCompose).toHaveBeenLastCalledWith({ focusPrompt: true });
-    expect(onNavigate).toHaveBeenCalledTimes(compact ? 1 : 0);
   },
 );
-
-it("changes the footer target with the archive and restores it on return", async () => {
-  const { slot, onNavigate, app } = await mount(true);
-  const toCompose = vi.fn();
-  const [action] = app.experimentalSidebarFooterItems;
-  if (action.kind !== "action") throw new Error("Expected action");
-  const activate = () =>
-    action.onActivate({ navigate: { toCompose } } as Parameters<
-      typeof action.onActivate
-    >[0]);
+it("reveals matches inside collapsed groups without changing their state", async () => {
+  const { slot } = await mount(true);
   try {
-    fireEvent.click(slot.getByText("Projects"));
-    fireEvent.click(slot.getByLabelText("Archive for HomeKit"));
-    activate();
-    expect(toCompose).toHaveBeenLastCalledWith({
-      projectId: "HomeKit",
-      focusPrompt: true,
+    fireEvent.click(slot.getByText("Finished"));
+    expect(slot.queryByTitle(/Read logs/)).toBeNull();
+    fireEvent.click(slot.getByLabelText("Search threads"));
+    fireEvent.change(slot.getByLabelText("Filter threads"), {
+      target: { value: "read" },
     });
-    fireEvent.click(slot.getByLabelText("Back to inbox"));
-    activate();
-    expect(toCompose).toHaveBeenLastCalledWith({
-      projectId: "Music",
-      focusPrompt: true,
-    });
-    expect(onNavigate).toHaveBeenCalledTimes(2);
+    expect(
+      slot.getByRole("dialog").querySelector("a")?.getAttribute("href"),
+    ).toBe("/threads/Read logs");
+    fireEvent.click(slot.getByLabelText("Close"));
+    expect(slot.queryByTitle(/Read logs/)).toBeNull();
   } finally {
     slot.lifecycle.unmount();
   }
 });
-
+it("keeps an explicit jump at the heading when it reveals the active thread", async () => {
+  const items = Array.from({ length: 40 }, (_, i) => thread("Task " + i));
+  const { slot, scroll, activate } = await mount(true, items);
+  try {
+    Object.defineProperty(scroll, "scrollHeight", { value: 2000 });
+    scroll.scrollTo = vi.fn();
+    fireEvent.click(slot.getByText("Finished"));
+    activate("Task 39");
+    fireEvent.click(slot.getByText("Jump"));
+    fireEvent.click(slot.getByLabelText("Jump to Finished"));
+    expect(scroll.scrollTop).toBe(44);
+    expect(scroll.scrollTo).not.toHaveBeenCalled();
+    activate("Task 38");
+    expect(scroll.scrollTo).toHaveBeenCalled();
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
+it("jumps into a folded project and section, leaving other sections folded", async () => {
+  const { slot } = await mount(true);
+  try {
+    fireEvent.click(slot.getByLabelText("Music, Active, 1 thread"));
+    fireEvent.click(slot.getByText("Active"));
+    fireEvent.click(slot.getByText("Finished"));
+    fireEvent.click(slot.getByText("Jump"));
+    fireEvent.click(slot.getByLabelText("Jump to Active"));
+    expect(slot.getByTitle(/Bake/)).toBeTruthy();
+    expect(slot.queryByTitle(/Read logs/)).toBeNull();
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
+it("keeps the keyboard closed on mobile and lets a project search pick the second result", async () => {
+  const { slot } = await mount(true);
+  try {
+    fireEvent.click(slot.getByText("Projects"));
+    const input = slot.getByLabelText("Search projects");
+    expect(document.activeElement).not.toBe(input);
+    const link = slot
+      .getByRole("dialog")
+      .querySelector('a[href="/new/HomeKit"]')!;
+    const hit = vi.fn((e: Event) => e.preventDefault());
+    link.addEventListener("click", hit);
+    expect(link.classList.contains("bg-muted")).toBe(false);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(link.classList.contains("bg-muted")).toBe(true);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(hit).toHaveBeenCalledOnce();
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
+it("defaults to compact and restores a density choice on remount", async () => {
+  const values = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  });
+  const { slot } = await mount(true);
+  try {
+    fireEvent.click(slot.getByLabelText("Inbox settings"));
+    expect(slot.getByText("Compact").getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(slot.getByText("Comfortable"));
+  } finally {
+    slot.lifecycle.unmount();
+  }
+  const next = await mount(true);
+  try {
+    fireEvent.click(next.slot.getByLabelText("Inbox settings"));
+    expect(
+      next.slot.getByText("Comfortable").getAttribute("aria-pressed"),
+    ).toBe("true");
+  } finally {
+    next.slot.lifecycle.unmount();
+  }
+});
 it.each(["backgroundCommands", "backgroundAgents", "workflows"] as const)(
   "keeps %s separate from agent status",
   (kind) => {
@@ -417,5 +496,86 @@ it("shows a finished agent and independent task counts even on compact rows", as
     expect(slot.getByRole("button", { name: "Active 1" })).toBeTruthy();
   } finally {
     slot.lifecycle.unmount();
+  }
+});
+
+it("keeps the sheet usable when storage is blocked", async () => {
+  vi.stubGlobal("localStorage", {
+    getItem: () => {
+      throw new Error("disabled");
+    },
+    setItem: () => {
+      throw new Error("disabled");
+    },
+  });
+  const { slot } = await mount(true);
+  try {
+    fireEvent.click(slot.getByText("Jump"));
+    fireEvent.click(slot.getByText("Thread size"));
+    fireEvent.click(slot.getByText("Comfortable"));
+    expect(slot.getByText("Comfortable").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
+
+it("follows the visible viewport and removes listeners on close", async () => {
+  const v = Object.assign(new EventTarget(), { height: 380, offsetTop: 41 });
+  vi.stubGlobal("visualViewport", v);
+  const remove = vi.spyOn(v, "removeEventListener");
+  const { slot } = await mount(true);
+  try {
+    fireEvent.click(slot.getByText("Projects"));
+    const dialog = slot.getByRole("dialog");
+    expect(dialog.style.height).toBe("380px");
+    expect(dialog.style.top).toBe("41px");
+    v.height = 312;
+    act(() => {
+      v.dispatchEvent(new Event("resize"));
+    });
+    expect(dialog.style.height).toBe("312px");
+    fireEvent.click(slot.getByLabelText("Close"));
+    expect(remove).toHaveBeenCalledWith("resize", expect.any(Function));
+    expect(remove).toHaveBeenCalledWith("scroll", expect.any(Function));
+  } finally {
+    slot.lifecycle.unmount();
+  }
+});
+
+it("scopes archive search to the chosen project and cancels pending page requests", async () => {
+  const fetchNextPage = vi.fn(async () => {});
+  const { slot } = await mount(true, threads, {
+    status: "ready",
+    hasNextPage: true,
+    isFetchingNextPage: false,
+    isFetchNextPageError: false,
+    fetchNextPage,
+  });
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(slot.getByText("Projects"));
+    fireEvent.click(slot.getByLabelText("Archive for HomeKit"));
+    fireEvent.click(slot.getByLabelText("Search threads"));
+    const input = slot.getByLabelText("Filter threads");
+    fireEvent.change(input, { target: { value: "old" } });
+    const links = slot.getByRole("dialog").querySelectorAll("a");
+    expect(Array.from(links, (link) => link.getAttribute("href"))).toEqual([
+      "/threads/Old",
+    ]);
+    fireEvent.click(slot.getByText(/Searching older threads/));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(fetchNextPage).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "missing" } });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(fetchNextPage).toHaveBeenCalledOnce();
+    fireEvent.change(input, { target: { value: "another" } });
+    fireEvent.click(slot.getByLabelText("Close"));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(fetchNextPage).toHaveBeenCalledOnce();
+  } finally {
+    slot.lifecycle.unmount();
+    vi.useRealTimers();
   }
 });
