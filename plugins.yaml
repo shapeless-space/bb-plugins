@@ -10,3 +10,7 @@ plugins:
     path: ./audio-player
   - name: fork-from-message
     path: ./fork-from-message
+  - name: project-badges
+    path: ./project-badges
+  - name: thread-inbox
+    path: ./thread-inbox
