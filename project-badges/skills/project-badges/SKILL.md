@@ -7,4 +7,4 @@ Open Project Badges in BB navigation. Select a project, choose automatic initial
 
 Choose Project Badges as the thread list in Settings → Appearance for coloured groups. The list groups active threads by project without nested threads or custom sections. For the bundled list, enable Organize → Rows → Metadata for badges. The plugin has no CLI commands.
 
-With **Thread Inbox** selected, an 18 px project badge appears before each thread. A separate thread colour appears as an outline. Changes apply live. Keep Thread Inbox selected to retain its status groups and archive.
+With **Thread Inbox** 0.2 or later selected, an 18 px badge appears before the project name in each status section. Thread Inbox 0.1 shows the badge before each thread. A separate thread colour appears as an outline. Changes apply live. Keep Thread Inbox selected to retain its status groups and archive.

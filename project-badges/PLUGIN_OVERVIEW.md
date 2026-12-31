@@ -7,7 +7,7 @@ Open **Project Badges** from BB navigation. Pick a project and choose automatic 
 ## Choose a sidebar
 
 - Select **Project Badges** in **Settings → Appearance → Thread list** for collapsible project groups with pinned threads first. This view shows active threads in a flat list within each project.
-- Install **Thread Inbox** separately and select it for status groups and archives. Badges appear before each title. A separate thread colour appears as an outline.
+- Install **Thread Inbox** separately and select it for status groups and archives. Badges appear before project names in Thread Inbox 0.2 or later and before thread titles in 0.1. A separate thread colour appears as an outline.
 - In BB’s standard thread list, enable **Organize → Rows → Metadata** for compact badges.
 
 Project Badges stores your choices in BB. It requires no additional account, paid service or external icon download.

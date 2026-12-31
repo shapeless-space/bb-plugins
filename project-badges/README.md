@@ -6,7 +6,7 @@ Initials follow renames. The first two words supply one letter each, including c
 
 ## Sidebar
 
-With **Thread Inbox** selected, an 18 px project badge appears before each thread. A separate thread colour appears as an outline. Changes apply live. Keep Thread Inbox selected to retain its status groups and archive.
+With **Thread Inbox** 0.2 or later selected, an 18 px badge appears before the project name in each status section. Thread Inbox 0.1 shows the badge before each thread. A separate thread colour appears as an outline. Changes apply live. Keep Thread Inbox selected to retain its status groups and archive.
 
 - **Settings → Appearance → Thread list → Project Badges** shows collapsible groups, sorted by project name. Pinned threads come first within each group, then recent activity. The plus button opens a new thread in that project. BB’s automatic provider choice may select this list on installation.
 - This list shows active threads in a flat group per project. For BB’s usual nesting, custom sections, drag ordering or archived view, choose **Thread list** from BB instead. Enable **Organize → Rows → Metadata** there for compact coloured project badges. BB does not expose the standard project header icon to plugins.

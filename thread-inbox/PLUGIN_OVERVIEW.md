@@ -1,14 +1,16 @@
 Pick **Thread Inbox** in **Settings → Appearance → Thread list**. Changing the provider leaves your projects, sections, pins and archive intact.
 
 - **Waiting** includes questions, approvals, failures, pending starts, unavailable hosts and queued work on idle threads.
-- **Active** includes starting, running and stopping turns, provisioning, workflows and background work.
 - **Finished** holds the remaining idle threads. A finished turn can still need review.
+- **Active** includes starting, running and stopping agent turns and provisioning.
 
-Pinned threads come first within each group, then the most recent status changes. Hover a title to see its project. Search by title or project. Select a group heading to collapse or expand it. The ellipsis and context menu open BB’s thread actions.
+The number beside the **layers icon** counts running background commands, agents and workflows. Hover over the count for a breakdown. An idle agent can appear under Finished while a download continues.
+
+Each status lists projects A–Z. Select a project heading to collapse it in that section only. Each project’s pinned threads come first, followed by its most recent status changes. Archives stay newest first. Hover a title to see its project. Search by title or project. Select a status heading to collapse or expand the whole section. The ellipsis and context menu open BB’s thread actions.
 
 ## Project badges
 
-With the optional **Project Badges** plugin installed and enabled, each thread title in the inbox and archive is preceded by its project’s coloured icon or automatic initials. Change colours and icons in **Project Badges** in BB navigation. Keep **Thread Inbox** selected as the thread list. If Project Badges is disabled, titles use the full available space.
+With the optional **Project Badges** plugin installed and enabled, the project’s coloured icon or automatic initials appear before its name in each group heading. Change colours and icons in **Project Badges** in BB navigation. Keep **Thread Inbox** selected as the thread list. Without Project Badges, headings show a folder. Thread rows and archives have no project icons.
 
 ## Projects
 

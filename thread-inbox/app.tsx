@@ -28,9 +28,17 @@ import {
   Clock3,
   Activity,
   CircleAlert,
+  Layers,
 } from "lucide-react";
 import { Projects } from "./projects";
-import { age, buildRows, timestamp, type Section, type View } from "./model";
+import {
+  age,
+  backgroundWork,
+  buildRows,
+  sectionFor,
+  timestamp,
+  type View,
+} from "./model";
 
 const icons = { Waiting: Clock3, Active: Activity, Finished: CircleCheck };
 const colors = {
@@ -42,7 +50,7 @@ const tool =
   "flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground";
 
 // Project Badges owns the portal and its live style subscription. Re-announce
-// mounted rows if it loads after the inbox or reloads while the list is open.
+// mounted project headings if it loads after the inbox or reloads while the list is open.
 function ProjectBadge({
   projectId,
   projectName,
@@ -67,11 +75,18 @@ function ProjectBadge({
     };
   }, [projectId, projectName]);
   return (
-    <span
-      ref={ref}
-      aria-hidden="true"
-      className="inline-flex shrink-0 items-center empty:hidden"
-    />
+    <>
+      <span
+        ref={ref}
+        aria-hidden="true"
+        className="peer inline-flex shrink-0 items-center empty:hidden"
+      />
+      <FolderClosed
+        size={16}
+        aria-hidden="true"
+        className="hidden shrink-0 peer-empty:block"
+      />
+    </>
   );
 }
 
@@ -96,11 +111,16 @@ function ThreadRow({
     hasUnsubmittedDraft: useSidebarThreadDraft(t.id).hasUnsubmittedDraft,
     rowStatus: useSidebarThreadRowStatus(t.id),
   });
+  const background = backgroundWork(t.activity);
+  const finishedWithWork =
+    background && !t.isArchived && sectionFor(t) === "Finished";
   const failed = t.status === "error" || t.queuedWork === "failed";
   const label = [
     project,
     t.displayTitle,
-    status.label || (failed ? "Failed" : t.runtimeStatus),
+    finishedWithWork
+      ? "Agent finished"
+      : status.label || (failed ? "Failed" : t.runtimeStatus),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -120,7 +140,8 @@ function ThreadRow({
           aria-current={active ? "page" : undefined}
           title={label}
           className={
-            "flex h-full min-w-0 flex-1 items-center gap-1.5 pl-2 " +
+            "flex h-full min-w-0 flex-1 items-center gap-1.5 " +
+            (t.isArchived ? "pl-2 " : "pl-6 ") +
             (t.isUnread ? "font-semibold" : "")
           }
           onClick={(e) => {
@@ -135,6 +156,19 @@ function ThreadRow({
                 aria-label="Failed"
                 className="text-destructive"
               />
+            ) : finishedWithWork &&
+              !status.rowStatus &&
+              [
+                "background-command",
+                "background-agent",
+                "workflow",
+                "none",
+              ].includes(status.indicator) ? (
+              <CircleCheck
+                size={14}
+                aria-label="Agent finished"
+                className={colors.Finished}
+              />
             ) : (
               <Glyph
                 indicator={status.indicator}
@@ -145,12 +179,20 @@ function ThreadRow({
             )}
           </span>
           {t.isPinned && <Pin size={12} className="shrink-0" />}
-          {project && (
-            <ProjectBadge projectId={t.projectId} projectName={project} />
-          )}
           <span className="min-w-0 flex-1 truncate">
             <ThreadTitle threadId={t.id} />
           </span>
+          {background && (
+            <span
+              title={background.label}
+              aria-label={background.label}
+              role="img"
+              className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1 text-[11px] font-medium tabular-nums text-muted-foreground"
+            >
+              <Layers size={13} aria-hidden="true" />
+              {background.count}
+            </span>
+          )}
           <span className="shrink-0 text-[11px] font-normal tabular-nums text-muted-foreground">
             {shortcut?.label ?? age(timestamp(t), now)}
           </span>
@@ -190,7 +232,7 @@ function Sidebar({
   const [view, setView] = useState<View>(inbox);
   const [picker, open] = useState(false);
   const [query, search] = useState<string | null>(null);
-  const [collapsed, collapse] = useState(new Set<Section>());
+  const [collapsed, collapse] = useState(new Set<string>());
   const [now, tick] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => tick(Date.now()), 60000);
@@ -231,7 +273,7 @@ function Sidebar({
     estimateSize: () => height,
     getItemKey: (i) => {
       const r = rows[i];
-      return "thread" in r ? r.thread.id : r.section;
+      return "thread" in r ? r.thread.id : r.key;
     },
     overscan: 8,
     scrollMargin: height,
@@ -256,10 +298,10 @@ function Sidebar({
     search(null);
     scroll.scrollTop = 0;
   }
-  function toggle(section: Section) {
+  function toggle(key: string) {
     collapse((prev) => {
       const next = new Set(prev);
-      if (!next.delete(section)) next.add(section);
+      if (!next.delete(key)) next.add(key);
       return next;
     });
   }
@@ -347,6 +389,7 @@ function Sidebar({
       <div className="relative" style={{ height: list.getTotalSize() }}>
         {list.getVirtualItems().map((item) => {
           const row = rows[item.index];
+          const project = "projectId" in row ? row : null;
           const Icon = "section" in row ? icons[row.section] : null;
           return (
             <div
@@ -359,18 +402,40 @@ function Sidebar({
             >
               {"section" in row ? (
                 <button
-                  aria-expanded={!collapsed.has(row.section)}
-                  onClick={() => toggle(row.section)}
-                  className="flex h-full w-full items-center gap-2 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted"
+                  aria-expanded={!collapsed.has(row.key)}
+                  aria-label={
+                    project
+                      ? project.name +
+                        ", " +
+                        row.section +
+                        ", " +
+                        row.count +
+                        (row.count === 1 ? " thread" : " threads")
+                      : undefined
+                  }
+                  onClick={() => toggle(row.key)}
+                  className={
+                    "flex h-full w-full items-center gap-2 rounded-md pr-2 text-xs font-medium text-muted-foreground hover:bg-muted " +
+                    (project ? "pl-5" : "pl-2")
+                  }
                 >
-                  {Icon && <Icon className={colors[row.section]} size={15} />}
-                  <span>{row.section}</span>
-                  <span className="tabular-nums">{row.count}</span>
+                  {project ? (
+                    <ProjectBadge
+                      projectId={project.projectId}
+                      projectName={project.name}
+                    />
+                  ) : (
+                    Icon && <Icon className={colors[row.section]} size={15} />
+                  )}
+                  <span className="truncate">
+                    {project ? project.name : row.section}
+                  </span>
+                  <span className="shrink-0 tabular-nums">{row.count}</span>
                   <ChevronRight
                     size={13}
                     className={
-                      "ml-auto " +
-                      (collapsed.has(row.section) ? "" : "rotate-90")
+                      "ml-auto shrink-0 " +
+                      (collapsed.has(row.key) ? "" : "rotate-90")
                     }
                   />
                 </button>
@@ -440,7 +505,8 @@ export default definePluginApp((app) => {
   app.slots.experimental_threadList({
     id: "inbox",
     title: "Thread Inbox",
-    description: "Waiting, active and finished threads across all projects.",
+    description:
+      "Group threads by project within Waiting, Finished and Active.",
     component: (props) => <Sidebar {...props} footer={footer} />,
   });
 });

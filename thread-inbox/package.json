@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-thread-inbox",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "keywords": [
     "bb-plugin",
@@ -16,7 +16,7 @@
   },
   "bb": {
     "name": "Thread Inbox",
-    "description": "See waiting, active and finished threads across projects. Pick a project to start a thread or browse its archive.",
+    "description": "Group threads by project within each agent status, track background jobs separately and browse project archives.",
     "branding": {
       "icon": "Inbox"
     },
