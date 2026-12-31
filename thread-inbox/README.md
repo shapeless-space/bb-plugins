@@ -31,4 +31,4 @@ Thread Inbox uses BB’s live data. Selecting a thread or project closes the pho
 
 ## Development
 
-From the repository root run `./install-plugins.sh thread-inbox`. Inside this directory run `npm test`, `npm run typecheck` and `bb plugin build`. With Google Chrome installed, `npm run test:browser` builds the plugin and runs the suite with additional checks for shortcut visibility and touch target sizes.
+From the repository root run `./install-plugins.sh thread-inbox`. Inside this directory run `npm test`, `npm run typecheck` and `bb plugin build`. With Google Chrome installed, `npm run test:browser` builds the plugin and runs the suite with additional checks for shortcut visibility, touch target sizes, toolbar spacing and project names across sidebar widths.
